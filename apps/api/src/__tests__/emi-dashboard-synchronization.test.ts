@@ -412,7 +412,11 @@ describe('Phase 1: EMI Status and Upcoming Monthly Payments Synchronization Suit
       expect(account!.currentBalance).toBe(89000);
 
       const transactions = await Transaction.find({ userId, accountId: bankAccountId });
-      expect(transactions).toHaveLength(3); // Exactly 1 (Nov) + 2 (Short EMI), exactly once each without duplicates
+      // 1 historical pre-tracked (Oct) + 1 live Nov + 2 live Short EMI = 4 total transactions
+      expect(transactions).toHaveLength(4);
+      // Live debits that actually affected bank balance: exactly 1 (Nov) + 2 (Short EMI) = 3
+      const liveDebits = transactions.filter(t => !t.isPastRecorded);
+      expect(liveDebits).toHaveLength(3);
     });
   });
 });

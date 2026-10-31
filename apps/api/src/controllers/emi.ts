@@ -27,6 +27,7 @@ import {
 import {
   reconcileHistoricalEmiTransactions,
   backfillAllHistoricalEmiExpenses,
+  cleanupOrphanedEmiTransactions,
 } from '../services/emi-schedule';
 import { getCycleKey } from './recurring';
 
@@ -458,6 +459,7 @@ export const createEmi = async (
         paymentChannel: PaymentChannel.ONLINE,
         accountId: downPaymentAccountId,
         creditCardId: downPaymentCreditCardId,
+        emiRuleId: emi._id,
         status: TransactionStatus.COMPLETED,
         notes: validatedData.downPaymentNotes || `Down payment for ${validatedData.name}`,
         metadata: {
@@ -941,19 +943,122 @@ export const deleteEmi = async (
       throw new AppError('EMI schedule not found', 404, 'NOT_FOUND');
     }
 
+    // 1. Completed EMI behavior:
+    // If an EMI is fully completed, preserve all historical installment expense transactions!
+    // Original dates, amounts, and report contributions remain intact.
+    if (emi.status === EmiStatus.COMPLETED) {
+      emi.status = EmiStatus.ARCHIVED;
+      await emi.save();
+
+      const preservedCount = await Transaction.countDocuments({
+        userId,
+        $or: [
+          { emiRuleId: emi._id },
+          { 'metadata.emiId': emi._id },
+          ...(emi.downPaymentTransactionId ? [{ _id: emi.downPaymentTransactionId }] : []),
+        ],
+      });
+
+      res.status(200).json({
+        success: true,
+        data: {
+          id: emi._id.toString(),
+          status: EmiStatus.ARCHIVED,
+          isCompleted: true,
+          preservedTransactionsCount: preservedCount,
+        },
+        message: 'Completed EMI entry removed from active tracking. All historical installment expense transactions have been preserved in your records.',
+      });
+      return;
+    }
+
+    // 2. Active, ongoing, or partially completed EMI deletion:
+    // Identify every expense transaction generated and owned by this EMI.
+    const occurrences = await EmiOccurrence.find({ emiRuleId: emi._id, userId });
+    const occTxIds = occurrences.map((o) => o.transactionId).filter(Boolean);
+
+    const orConditions: any[] = [
+      { emiRuleId: emi._id },
+      { 'metadata.emiId': emi._id },
+    ];
+    if (occTxIds.length > 0) {
+      orConditions.push({ _id: { $in: occTxIds } });
+    }
+    if (emi.downPaymentTransactionId) {
+      orConditions.push({ _id: emi.downPaymentTransactionId });
+    }
+
+    const linkedTxs = await Transaction.find({
+      userId,
+      $or: orConditions,
+    });
+
+    const historicalTxs = linkedTxs.filter((t) => (t as any).isPastRecorded === true);
+    const liveTxs = linkedTxs.filter((t) => !(t as any).isPastRecorded);
+
+    // Track accounts and credit cards that had live applied balance effects
+    const affectedAccountIds = new Set<string>();
+    const affectedCreditCardIds = new Set<string>();
+    let affectedCash = false;
+
+    for (const tx of liveTxs) {
+      if (tx.accountId) affectedAccountIds.add(tx.accountId.toString());
+      if (tx.creditCardId) affectedCreditCardIds.add(tx.creditCardId.toString());
+      if (tx.paymentMethod === PaymentMethod.CASH) affectedCash = true;
+    }
+
+    // Remove all linked generated transactions
+    const txIdsToDelete = linkedTxs.map((t) => t._id);
+    if (txIdsToDelete.length > 0) {
+      await Transaction.deleteMany({ _id: { $in: txIdsToDelete }, userId });
+    }
+
+    // Recompute bank balances, credit card balances, and cash in hand only for live transactions
+    for (const accId of affectedAccountIds) {
+      await recalculateAccountBalance(accId, userId);
+    }
+    for (const cardId of affectedCreditCardIds) {
+      await recalculateCreditCardOutstanding(cardId, userId);
+    }
+    if (affectedCash) {
+      await calculatePersonalCashInHand(userId);
+    }
+
     // Permanently delete all EMI-specific schedule occurrences for this rule
     await EmiOccurrence.deleteMany({ emiRuleId: id, userId });
 
     // Permanently delete the EMI rule agreement
     await EmiRule.deleteOne({ _id: id, userId });
 
-    // Note: Confirmed payment transactions in the Transaction collection remain intact
-    // so bank balances and transaction histories are preserved, while removing the agreement
-    // and its installment schedules completely from active EMI tracking and upcoming payments.
+    res.status(200).json({
+      success: true,
+      data: {
+        id: emi._id.toString(),
+        isCompleted: false,
+        deletedTransactionsCount: txIdsToDelete.length,
+        historicalExpensesDeleted: historicalTxs.length,
+        liveExpensesReversed: liveTxs.length,
+      },
+      message: 'EMI agreement and associated generated expense transactions deleted successfully.',
+    });
+  } catch (err) {
+    next(err);
+  }
+};
+
+export const cleanupOrphanedEmis = async (
+  req: Request,
+  res: Response,
+  next: NextFunction
+): Promise<void> => {
+  try {
+    const userId = new mongoose.Types.ObjectId(req.user!._id);
+    const result = await cleanupOrphanedEmiTransactions(userId);
 
     res.status(200).json({
       success: true,
-      message: 'EMI agreement and scheduled installments deleted successfully. Historical payment transactions have been preserved.',
+      data: result,
+      message: `Orphaned EMI cleanup completed: ${result.orphansDeleted} orphaned transactions removed, ${result.completedPreservedCount} completed records preserved.`,
     });
   } catch (err) {
     next(err);

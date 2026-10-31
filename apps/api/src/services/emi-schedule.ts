@@ -13,6 +13,11 @@ import {
   safeAdd,
 } from '@finora/shared';
 import { getCycleKey } from '../controllers/recurring';
+import {
+  recalculateAccountBalance,
+  recalculateCreditCardOutstanding,
+  calculatePersonalCashInHand,
+} from './financial';
 
 export interface NextPayableInstallmentResult {
   emiRuleId: string;
@@ -358,5 +363,139 @@ export async function backfillAllHistoricalEmiExpenses(): Promise<{
     totalEmisProcessed: emis.length,
     totalCreated,
     totalUpdated,
+  };
+}
+
+export interface OrphanedEmiCleanupResult {
+  totalChecked: number;
+  orphansFound: number;
+  orphansDeleted: number;
+  completedPreservedCount: number;
+  ambiguousSkippedCount: number;
+  deletedTransactionIds: string[];
+  affectedAccountIds: string[];
+}
+
+/**
+ * Idempotently identifies and removes orphaned EMI expense transactions
+ * whose parent EMI record was deleted, while preserving completed EMI histories
+ * and protecting bank balances.
+ */
+export async function cleanupOrphanedEmiTransactions(
+  userId?: string | mongoose.Types.ObjectId
+): Promise<OrphanedEmiCleanupResult> {
+  const candidateFilter: any = {
+    $or: [
+      { emiRuleId: { $exists: true, $ne: null } },
+      { emiOccurrenceId: { $exists: true, $ne: null } },
+      { 'metadata.emiId': { $exists: true, $ne: null } },
+    ],
+  };
+  if (userId) {
+    candidateFilter.userId = userId;
+  }
+
+  const candidateTxs = await Transaction.find(candidateFilter);
+
+  // Group by referenced rule ID
+  const ruleIdsToCheck = new Set<string>();
+  for (const tx of candidateTxs) {
+    if (tx.emiRuleId) ruleIdsToCheck.add(tx.emiRuleId.toString());
+    if ((tx as any).metadata?.emiId) ruleIdsToCheck.add((tx as any).metadata.emiId.toString());
+  }
+
+  // Fetch all existing rules for these IDs
+  const existingRules = await EmiRule.find({
+    _id: { $in: Array.from(ruleIdsToCheck).map((id) => new mongoose.Types.ObjectId(id)) },
+  });
+  const existingRuleMap = new Map<string, IEmiRule>();
+  for (const r of existingRules) {
+    existingRuleMap.set(r._id.toString(), r);
+  }
+
+  const orphansToDelete: typeof candidateTxs = [];
+  let completedPreservedCount = 0;
+  let ambiguousSkippedCount = 0;
+
+  for (const tx of candidateTxs) {
+    const ruleId = tx.emiRuleId?.toString() || (tx as any).metadata?.emiId?.toString();
+    if (!ruleId) {
+      ambiguousSkippedCount++;
+      continue;
+    }
+
+    const parentRule = existingRuleMap.get(ruleId);
+    if (parentRule) {
+      // Parent rule exists. If archived/completed, its historical transactions are preserved.
+      if (parentRule.status === EmiStatus.ARCHIVED || parentRule.status === EmiStatus.COMPLETED) {
+        completedPreservedCount++;
+      }
+      continue;
+    }
+
+    // Parent rule does NOT exist in EmiRule (deleted).
+    // Preserve if explicitly recorded as completed EMI history
+    if ((tx as any).metadata?.emiCompleted === true) {
+      completedPreservedCount++;
+      continue;
+    }
+
+    if (tx.notes && tx.notes.toLowerCase().includes('completed emi')) {
+      completedPreservedCount++;
+      continue;
+    }
+
+    // Must be explicitly traceable to an EMI rule or occurrence
+    if (tx.emiRuleId || (tx as any).metadata?.emiId || tx.emiOccurrenceId) {
+      orphansToDelete.push(tx);
+    } else {
+      ambiguousSkippedCount++;
+    }
+  }
+
+  const affectedAccountIds = new Set<string>();
+  const affectedCardIds = new Set<string>();
+  const affectedCashUsers = new Set<string>();
+
+  for (const tx of orphansToDelete) {
+    if (!(tx as any).isPastRecorded) {
+      if (tx.accountId) affectedAccountIds.add(tx.accountId.toString());
+      if (tx.creditCardId) affectedCardIds.add(tx.creditCardId.toString());
+      if (tx.paymentMethod === PaymentMethod.CASH) affectedCashUsers.add(tx.userId.toString());
+    }
+  }
+
+  const deletedIds = orphansToDelete.map((t) => t._id.toString());
+  if (orphansToDelete.length > 0) {
+    await Transaction.deleteMany({
+      _id: { $in: orphansToDelete.map((t) => t._id) },
+    });
+  }
+
+  // Recompute balances only for live transactions whose balance effect was reversed
+  for (const accId of affectedAccountIds) {
+    const sampleTx = orphansToDelete.find((t) => t.accountId?.toString() === accId);
+    if (sampleTx) {
+      await recalculateAccountBalance(accId, sampleTx.userId);
+    }
+  }
+  for (const cardId of affectedCardIds) {
+    const sampleTx = orphansToDelete.find((t) => t.creditCardId?.toString() === cardId);
+    if (sampleTx) {
+      await recalculateCreditCardOutstanding(cardId, sampleTx.userId);
+    }
+  }
+  for (const uId of affectedCashUsers) {
+    await calculatePersonalCashInHand(uId);
+  }
+
+  return {
+    totalChecked: candidateTxs.length,
+    orphansFound: orphansToDelete.length,
+    orphansDeleted: orphansToDelete.length,
+    completedPreservedCount,
+    ambiguousSkippedCount,
+    deletedTransactionIds: deletedIds,
+    affectedAccountIds: Array.from(affectedAccountIds),
   };
 }

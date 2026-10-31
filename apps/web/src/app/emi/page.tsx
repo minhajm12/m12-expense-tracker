@@ -55,6 +55,7 @@ import {
   Edit,
   X,
   AlertCircle,
+  CheckCircle2,
   ArrowRight,
   Building2,
   DollarSign,
@@ -158,6 +159,11 @@ function EmiManagementContent() {
   const [editCreditCardId, setEditCreditCardId] = useState('');
   const [editNextEmiDate, setEditNextEmiDate] = useState('');
   const [submittingEdit, setSubmittingEdit] = useState(false);
+
+  // Delete EMI Modal State
+  const [emiToDelete, setEmiToDelete] = useState<EmiRule | null>(null);
+  const [showDeleteModal, setShowDeleteModal] = useState(false);
+  const [isDeletingEmi, setIsDeletingEmi] = useState(false);
 
   // Compute historical occurrences when firstDueDate, nextEmiDate, dueDay, or monthlyAmount change
   useEffect(() => {
@@ -614,30 +620,36 @@ function EmiManagementContent() {
     }
   };
 
-  // Permanently Delete EMI Agreement
-  const handleDeleteEmi = async (emi: EmiRule) => {
-    if (
-      !confirm(
-        `Are you sure you want to permanently delete EMI agreement "${emi.name}"?\n\nAll scheduled installment records will be permanently removed from EMI tracking and upcoming monthly payments. Confirmed payment transactions in your bank accounts and transaction history will remain preserved.`
-      )
-    )
-      return;
+  // Delete EMI Agreement Prompter & Confirm Handler
+  const promptDeleteEmi = (emi: EmiRule) => {
+    setEmiToDelete(emi);
+    setShowDeleteModal(true);
+  };
+
+  const confirmDeleteEmi = async () => {
+    if (!emiToDelete) return;
+    setIsDeletingEmi(true);
     try {
-      const res = await fetch(`${getApiUrl()}/api/v1/emi/${emi.id}`, {
+      const res = await fetch(`${getApiUrl()}/api/v1/emi/${emiToDelete.id}`, {
         method: 'DELETE',
         credentials: 'include',
       });
       const json = await res.json();
       if (res.ok && json.success) {
         toast.success(json.message || 'EMI agreement deleted successfully');
+        setShowDeleteModal(false);
+        setEmiToDelete(null);
         fetchData();
         emitDataChange('emi');
         emitDataChange('transactions');
+        emitDataChange('all');
       } else {
         toast.error(json.error?.message || 'Failed to delete EMI schedule');
       }
     } catch {
       toast.error('Network error deleting EMI schedule');
+    } finally {
+      setIsDeletingEmi(false);
     }
   };
 
@@ -929,7 +941,7 @@ function EmiManagementContent() {
                       <Button
                         variant="ghost"
                         size="sm"
-                        onClick={() => handleDeleteEmi(emi)}
+                        onClick={() => promptDeleteEmi(emi)}
                         className="text-destructive hover:bg-destructive/10 text-xs px-2"
                       >
                         <Trash2 className="h-3.5 w-3.5" />
@@ -1961,6 +1973,68 @@ function EmiManagementContent() {
                 </Button>
               </DialogFooter>
             </form>
+          </DialogContent>
+        </Dialog>
+
+        {/* Delete EMI Confirmation Modal */}
+        <Dialog open={showDeleteModal} onOpenChange={setShowDeleteModal}>
+          <DialogContent className="max-w-md border-border bg-card">
+            <DialogHeader>
+              <div className="flex items-center gap-2 text-red-500 mb-1">
+                <AlertCircle className="h-5 w-5" />
+                <DialogTitle className="text-lg font-bold">Delete EMI Agreement</DialogTitle>
+              </div>
+              <DialogDescription className="text-xs text-muted-foreground">
+                Are you sure you want to delete{' '}
+                <span className="font-semibold text-foreground">{emiToDelete?.name}</span>
+                {emiToDelete?.lender ? ` (${emiToDelete.lender})` : ''}?
+              </DialogDescription>
+            </DialogHeader>
+
+            <div className="space-y-3 py-2 text-xs">
+              {emiToDelete?.status !== EmiStatus.COMPLETED ? (
+                <div className="rounded-lg border border-red-500/30 bg-red-500/10 p-3 text-red-400 space-y-1.5">
+                  <p className="font-semibold flex items-center gap-1.5">
+                    <AlertCircle className="h-4 w-4 shrink-0" />
+                    Ongoing EMI Notice
+                  </p>
+                  <p className="text-muted-foreground leading-relaxed">
+                    Deleting this EMI will also remove its automatically generated historical installment expenses and pending scheduled records from your expense tracking. Your historical bank balances will not be adjusted again. Independently created expenses will remain unchanged.
+                  </p>
+                </div>
+              ) : (
+                <div className="rounded-lg border border-emerald-500/30 bg-emerald-500/10 p-3 text-emerald-400 space-y-1.5">
+                  <p className="font-semibold flex items-center gap-1.5">
+                    <CheckCircle2 className="h-4 w-4 shrink-0" />
+                    Completed EMI Notice
+                  </p>
+                  <p className="text-muted-foreground leading-relaxed">
+                    This EMI is completed. Its historical installment expenses will be preserved in your financial records even if the EMI entry is removed.
+                  </p>
+                </div>
+              )}
+            </div>
+
+            <DialogFooter className="pt-3 border-t border-border flex justify-end gap-2">
+              <Button
+                type="button"
+                variant="outline"
+                disabled={isDeletingEmi}
+                onClick={() => setShowDeleteModal(false)}
+              >
+                Cancel
+              </Button>
+              <Button
+                type="button"
+                variant="destructive"
+                disabled={isDeletingEmi}
+                onClick={confirmDeleteEmi}
+                className="gap-1.5"
+              >
+                <Trash2 className="h-3.5 w-3.5" />
+                {isDeletingEmi ? 'Deleting...' : 'Delete EMI'}
+              </Button>
+            </DialogFooter>
           </DialogContent>
         </Dialog>
     </div>
