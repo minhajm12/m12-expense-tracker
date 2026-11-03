@@ -50,13 +50,22 @@ import {
   formatDateToInput,
 } from '@finora/shared';
 import { emitDataChange, useDataSync } from '@/lib/data-sync';
+import { cachedFetch, getCachedData } from '@/lib/api-cache';
 
 export default function CreditCardsPage() {
   const router = useRouter();
   const { user, isAuthenticated } = useAuth();
-  const [cards, setCards] = useState<CreditCard[]>([]);
-  const [accounts, setAccounts] = useState<BankAccount[]>([]);
-  const [loading, setLoading] = useState(true);
+
+  const getApiUrl = () => process.env.NEXT_PUBLIC_API_URL || 'http://localhost:5000';
+  const cardsUrl = `${getApiUrl()}/api/v1/credit-cards`;
+  const accsUrl = `${getApiUrl()}/api/v1/accounts`;
+
+  const cachedCards = typeof window !== 'undefined' ? getCachedData<CreditCard[]>(cardsUrl) : null;
+  const cachedAccs = typeof window !== 'undefined' ? getCachedData<BankAccount[]>(accsUrl) : null;
+
+  const [cards, setCards] = useState<CreditCard[]>(cachedCards ? cachedCards.data : []);
+  const [accounts, setAccounts] = useState<BankAccount[]>(cachedAccs ? cachedAccs.data : []);
+  const [loading, setLoading] = useState(!cachedCards);
 
   // Modals
   const [showAddCardModal, setShowAddCardModal] = useState(false);
@@ -102,28 +111,37 @@ export default function CreditCardsPage() {
   const [refundTitle, setRefundTitle] = useState('');
   const [refundAmount, setRefundAmount] = useState('');
 
-  const getApiUrl = () => process.env.NEXT_PUBLIC_API_URL || 'http://localhost:5000';
-
-  const fetchData = async () => {
-    setLoading(true);
+  const fetchData = async (forceNetwork = false) => {
+    const cachedC = getCachedData<CreditCard[]>(cardsUrl);
+    if (!cachedC) {
+      setLoading(true);
+    }
     try {
-      const [cardsRes, accsRes] = await Promise.all([
-        fetch(`${getApiUrl()}/api/v1/credit-cards`, { credentials: 'include' }),
-        fetch(`${getApiUrl()}/api/v1/accounts`, { credentials: 'include' }),
+      const [cardsData, accsData] = await Promise.all([
+        cachedFetch<CreditCard[]>(cardsUrl, undefined, {
+          staleTime: 30000,
+          cacheTime: 300000,
+          topics: ['credit-cards', 'all'],
+          force: forceNetwork,
+        }),
+        cachedFetch<BankAccount[]>(accsUrl, undefined, {
+          staleTime: 60000,
+          cacheTime: 300000,
+          topics: ['accounts', 'all'],
+          force: forceNetwork,
+        }),
       ]);
 
-      const [cardsJson, accsJson] = await Promise.all([cardsRes.json(), accsRes.json()]);
-
-      if (cardsJson.success) {
-        setCards(cardsJson.data || []);
-        if (cardsJson.data?.length > 0 && !repaymentCardId) {
-          setRepaymentCardId(cardsJson.data[0].id);
+      if (cardsData && Array.isArray(cardsData)) {
+        setCards(cardsData);
+        if (cardsData.length > 0 && !repaymentCardId) {
+          setRepaymentCardId(cardsData[0].id);
         }
       }
-      if (accsJson.success) {
-        setAccounts(accsJson.data || []);
-        if (accsJson.data?.length > 0 && !repaymentSourceAccountId) {
-          setRepaymentSourceAccountId(accsJson.data[0].id);
+      if (accsData && Array.isArray(accsData)) {
+        setAccounts(accsData);
+        if (accsData.length > 0 && !repaymentSourceAccountId) {
+          setRepaymentSourceAccountId(accsData[0].id);
         }
       }
     } catch {

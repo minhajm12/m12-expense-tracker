@@ -1,0 +1,100 @@
+import React from 'react';
+import {
+  Utensils,
+  ShoppingBag,
+  Fuel,
+  Car,
+  Home,
+  Zap,
+  Smartphone,
+  Wifi,
+  ShoppingCart,
+  Film,
+  CalendarDays,
+  HeartPulse,
+  Plane,
+  Shield,
+  GraduationCap,
+  Landmark,
+  Coins,
+  Receipt,
+  MoreHorizontal,
+  Briefcase,
+  Laptop,
+  Building2,
+  UserCheck,
+  TrendingUp,
+  Percent,
+  RotateCcw,
+  PlusCircle,
+  Folder,
+  HelpCircle,
+  Tag,
+  CreditCard,
+  Gift,
+  Coffee,
+  Heart,
+  Music,
+  Tv,
+  Book,
+  Camera,
+  Compass,
+  Smile,
+  LucideProps,
+} from 'lucide-react';
+
+export const ICON_MAP: Record<string, React.ComponentType<LucideProps>> = {
+  Utensils,
+  ShoppingBag,
+  Fuel,
+  Car,
+  Home,
+  Zap,
+  Smartphone,
+  Wifi,
+  ShoppingCart,
+  Film,
+  CalendarDays,
+  HeartPulse,
+  Plane,
+  Shield,
+  GraduationCap,
+  Landmark,
+  Coins,
+  Receipt,
+  MoreHorizontal,
+  Briefcase,
+  Laptop,
+  Building2,
+  UserCheck,
+  TrendingUp,
+  Percent,
+  RotateCcw,
+  PlusCircle,
+  Folder,
+  HelpCircle,
+  Tag,
+  CreditCard,
+  Gift,
+  Coffee,
+  Heart,
+  Music,
+  Tv,
+  Book,
+  Camera,
+  Compass,
+  Smile,
+};
+
+interface CategoryIconProps extends LucideProps {
+  name?: string;
+}
+
+export function CategoryIcon({ name, ...props }: CategoryIconProps) {
+  if (!name) return <Folder {...props} />;
+  const normalized = Object.keys(ICON_MAP).find(
+    (k) => k.toLowerCase() === name.trim().toLowerCase()
+  );
+  const IconComponent = (normalized && ICON_MAP[normalized]) || Folder;
+  return <IconComponent {...props} />;
+}

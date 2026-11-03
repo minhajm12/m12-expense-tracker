@@ -117,19 +117,24 @@ export const listEmis = async (
       filter.status = { $ne: EmiStatus.ARCHIVED };
     }
 
+    const isDefaultFilter = !status || status === 'all';
+
     const rules = await EmiRule.find(filter)
       .populate('accountId', 'accountName bankName')
       .populate('creditCardId', 'cardNickname')
-      .sort({ createdAt: -1 });
+      .sort({ createdAt: -1 })
+      .lean();
 
-    const ruleIds = rules.map((r) => r._id);
+    const ruleIds = rules.map((r: any) => r._id);
     const occurrences = await EmiOccurrence.find({
       userId,
       emiRuleId: { $in: ruleIds },
-    }).sort({ dueDate: 1 });
+    })
+      .sort({ dueDate: 1 })
+      .lean();
 
     // Group occurrences by emiRuleId
-    const occByRule: Record<string, IEmiOccurrence[]> = {};
+    const occByRule: Record<string, any[]> = {};
     for (const occ of occurrences) {
       const key = occ.emiRuleId.toString();
       if (!occByRule[key]) occByRule[key] = [];
@@ -138,7 +143,7 @@ export const listEmis = async (
 
     const now = new Date();
 
-    const enrichedRules = rules.map((rule) => {
+    const enrichedRules = rules.map((rule: any) => {
       const occs = occByRule[rule._id.toString()] || [];
       const normalPaidOccs = occs.filter((o) => o.status === EmiOccurrenceStatus.PAID);
       const historicalPaidOccs = occs.filter((o) => o.status === EmiOccurrenceStatus.PAID_HISTORICAL);
@@ -148,14 +153,18 @@ export const listEmis = async (
       const unpaidOccs = occs.filter(
         (o) => o.status !== EmiOccurrenceStatus.PAID && o.status !== EmiOccurrenceStatus.PAID_HISTORICAL
       );
-      const overdueOccs = unpaidOccs.filter((o) => o.dueDate < now);
+      const overdueOccs = unpaidOccs.filter((o) => new Date(o.dueDate) < now);
 
       const totalScheduledAmount = occs.reduce((sum, o) => sum + o.expectedAmount, 0);
       const totalPaidAmount = allPaidOccs.reduce((sum, o) => sum + (o.actualAmountPaid ?? o.expectedAmount), 0);
       const remainingAmount = unpaidOccs.reduce((sum, o) => sum + o.expectedAmount, 0);
       const nextDueOcc = unpaidOccs[0];
 
-      const ret: Record<string, any> = rule.toJSON();
+      const ret: Record<string, any> = {
+        ...rule,
+        id: rule._id.toString(),
+        _id: rule._id.toString(),
+      };
       ret.totalInstallments = occs.length;
       ret.paidInstallmentsCount = allPaidOccs.length;
       ret.historicalPaidInstallmentsCount = historicalPaidOccs.length;
@@ -165,13 +174,27 @@ export const listEmis = async (
       ret.totalScheduledAmount = totalScheduledAmount;
       ret.totalPaidAmount = totalPaidAmount;
       ret.remainingAmount = remainingAmount;
-      ret.nextDueDate = nextDueOcc ? nextDueOcc.dueDate.toISOString() : (rule.nextEmiDate ? rule.nextEmiDate.toISOString() : undefined);
+      ret.nextDueDate = nextDueOcc
+        ? (nextDueOcc.dueDate instanceof Date ? nextDueOcc.dueDate.toISOString() : nextDueOcc.dueDate)
+        : (rule.nextEmiDate ? (rule.nextEmiDate instanceof Date ? rule.nextEmiDate.toISOString() : rule.nextEmiDate) : undefined);
       return ret;
     });
 
-    // Compute Summary for active/completed overview
-    const allUserRules = await EmiRule.find({ userId });
-    const allOccurrences = await EmiOccurrence.find({ userId }).sort({ dueDate: 1 });
+    // Compute Summary: reuse fetched rules/occurrences if on default filter
+    let allUserRules: any[];
+    let allOccurrences: any[];
+
+    if (isDefaultFilter) {
+      allUserRules = rules;
+      allOccurrences = occurrences;
+    } else {
+      const [fetchedRules, fetchedOccs] = await Promise.all([
+        EmiRule.find({ userId, status: { $ne: EmiStatus.ARCHIVED } }).select('_id name status monthlyAmount').lean(),
+        EmiOccurrence.find({ userId }).sort({ dueDate: 1 }).lean(),
+      ]);
+      allUserRules = fetchedRules;
+      allOccurrences = fetchedOccs;
+    }
 
     const activeRules = allUserRules.filter((r) => r.status === EmiStatus.ACTIVE);
     const completedRules = allUserRules.filter((r) => r.status === EmiStatus.COMPLETED);

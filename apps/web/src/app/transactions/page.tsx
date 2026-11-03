@@ -68,9 +68,15 @@ import {
   formatDateToInput,
   parseDateInput,
 } from '@finora/shared';
-import { RecordTransactionModal } from '@/components/transactions/record-transaction-modal';
+import dynamic from 'next/dynamic';
 import { emitDataChange, useDataSync } from '@/lib/data-sync';
 import { authFetch, getApiUrl } from '@/lib/api-client';
+import { cachedFetch } from '@/lib/api-cache';
+
+const RecordTransactionModal = dynamic(
+  () => import('@/components/transactions/record-transaction-modal').then((m) => m.RecordTransactionModal),
+  { ssr: false }
+);
 
 export default function TransactionsPage() {
   const { user, isAuthenticated } = useAuth();
@@ -296,31 +302,26 @@ export default function TransactionsPage() {
           toast.error(txJson.error?.message || 'Failed to load more transactions');
         }
       } else {
-        const [txRes, accRes, cardRes, catRes] = await Promise.all([
+        const [txRes, accData, cardData, catData] = await Promise.all([
           fetch(`${getApiUrl()}/api/v1/transactions${queryParams}`, {
             credentials: 'include',
             signal: controller.signal,
           }),
-          fetch(`${getApiUrl()}/api/v1/accounts`, {
-            credentials: 'include',
-            signal: controller.signal,
+          cachedFetch<BankAccount[]>(`${getApiUrl()}/api/v1/accounts`, undefined, {
+            staleTime: 60000,
+            topics: ['accounts'],
           }),
-          fetch(`${getApiUrl()}/api/v1/credit-cards`, {
-            credentials: 'include',
-            signal: controller.signal,
+          cachedFetch<CreditCard[]>(`${getApiUrl()}/api/v1/credit-cards`, undefined, {
+            staleTime: 60000,
+            topics: ['credit-cards'],
           }),
-          fetch(`${getApiUrl()}/api/v1/categories`, {
-            credentials: 'include',
-            signal: controller.signal,
+          cachedFetch<TransactionCategory[]>(`${getApiUrl()}/api/v1/categories`, undefined, {
+            staleTime: 60000,
+            topics: ['categories'],
           }),
         ]);
 
-        const [txJson, accJson, cardJson, catJson] = await Promise.all([
-          txRes.json(),
-          accRes.json(),
-          cardRes.json(),
-          catRes.json(),
-        ]);
+        const txJson = await txRes.json();
 
         if (requestIdRef.current !== currentRequestId) return;
 
@@ -334,26 +335,29 @@ export default function TransactionsPage() {
         } else {
           toast.error(txJson.error?.message || 'Failed to load transactions');
         }
-        if (accJson.success) {
-          setAccounts(accJson.data || []);
-          if (accJson.data?.length > 0 && !txAccountId) {
-            setTxAccountId(accJson.data[0].id);
-            setSourceAccountId(accJson.data[0].id);
-            if (accJson.data.length > 1) {
-              setDestAccountId(accJson.data[1].id);
+
+        if (accData && Array.isArray(accData)) {
+          setAccounts(accData);
+          if (accData.length > 0 && !txAccountId) {
+            setTxAccountId(accData[0].id);
+            setSourceAccountId(accData[0].id);
+            if (accData.length > 1) {
+              setDestAccountId(accData[1].id);
             }
           }
         }
-        if (cardJson.success) {
-          setCreditCards(cardJson.data || []);
-          if (cardJson.data?.length > 0 && !txCreditCardId) {
-            setTxCreditCardId(cardJson.data[0].id);
+
+        if (cardData && Array.isArray(cardData)) {
+          setCreditCards(cardData);
+          if (cardData.length > 0 && !txCreditCardId) {
+            setTxCreditCardId(cardData[0].id);
           }
         }
-        if (catJson.success) {
-          setCategories(catJson.data || []);
-          if (catJson.data?.length > 0 && !txCategory) {
-            setTxCategory(catJson.data[0].name);
+
+        if (catData && Array.isArray(catData)) {
+          setCategories(catData);
+          if (catData.length > 0 && !txCategory) {
+            setTxCategory(catData[0].name);
           }
         }
       }
@@ -608,6 +612,7 @@ export default function TransactionsPage() {
           amount: parsedAmount,
           date: parseDateInput(editDate).toISOString(),
           category: editCategory,
+          categoryId: effectiveEditCategories.find((c) => c.name === editCategory)?.id || undefined,
           paymentMethod: editPaymentMethod,
           paymentChannel: editPaymentChannel,
           accountId: editPaymentMethod === PaymentMethod.CREDIT_CARD ? undefined : (editAccountId || undefined),
@@ -798,21 +803,26 @@ export default function TransactionsPage() {
     setShowAddModal(true);
   };
 
-  const filteredCategories = categories.filter((c) =>
-    txType === TransactionType.INCOME
-      ? c.type === 'income'
-      : txType === TransactionType.INVESTMENT
-      ? c.type === 'investment'
-      : c.type === 'expense'
-  );
+  const filteredCategories = categories.filter((c) => {
+    const matchesType =
+      txType === TransactionType.INCOME
+        ? c.type === 'income'
+        : txType === TransactionType.INVESTMENT
+        ? c.type === 'investment'
+        : c.type === 'expense';
+    return matchesType && c.isEnabled !== false;
+  });
 
-  const editFilteredCategories = categories.filter((c) =>
-    editType === TransactionType.INCOME
-      ? c.type === 'income'
-      : editType === TransactionType.INVESTMENT
-      ? c.type === 'investment'
-      : c.type === 'expense'
-  );
+  const editFilteredCategories = categories.filter((c) => {
+    const matchesType =
+      editType === TransactionType.INCOME
+        ? c.type === 'income'
+        : editType === TransactionType.INVESTMENT
+        ? c.type === 'investment'
+        : c.type === 'expense';
+    if (!matchesType) return false;
+    return c.isEnabled !== false || c.name === editCategory;
+  });
 
   const effectiveEditCategories =
     editFilteredCategories.length > 0

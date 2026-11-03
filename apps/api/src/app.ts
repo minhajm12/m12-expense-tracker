@@ -24,11 +24,15 @@ import investmentRouter from './routes/investment';
 import { passThroughRouter } from './routes/pass-through';
 import { apiRateLimiter } from './middleware/rate-limiter';
 import { dbConnectionMiddleware } from './middleware/db-connection';
+import { performanceMonitor } from './middleware/performance';
 import { errorHandler } from './middleware/error-handler';
 import { notFoundHandler } from './middleware/not-found';
 
 export const createApp = (): Express => {
   const app = express();
+
+  // Performance diagnostics & latency tracking
+  app.use(performanceMonitor);
 
   // Trust first proxy hop (e.g. Next.js rewrite, reverse proxy, load balancer)
   app.set('trust proxy', 1);

@@ -1,6 +1,7 @@
 import { Request, Response } from 'express';
 import crypto from 'crypto';
 import { User } from '../models/User';
+import { Category, ensureUserCategories } from '../models/Category';
 import { BankAccount } from '../models/BankAccount';
 import { CreditCard } from '../models/CreditCard';
 import { sendVerificationOtpEmail, sendPasswordResetOtpEmail } from '../services/email';
@@ -73,6 +74,7 @@ export const register = async (req: Request, res: Response): Promise<void> => {
     existingUser.isEmailVerified = true;
     existingUser.isOnboardingCompleted = true;
     await existingUser.save();
+    await ensureUserCategories(existingUser._id);
     const token = signToken({
       userId: existingUser._id.toString(),
       role: existingUser.role,
@@ -128,6 +130,8 @@ export const register = async (req: Request, res: Response): Promise<void> => {
     isEmailVerified: true,
     isOnboardingCompleted: true,
   });
+
+  await ensureUserCategories(user._id);
 
   const token = signToken({
     userId: user._id.toString(),
@@ -270,6 +274,7 @@ export const verifyEmailOtp = async (req: Request, res: Response): Promise<void>
   user.emailVerificationOtpExpires = undefined;
   user.emailVerificationAttempts = 0;
   await user.save();
+  await ensureUserCategories(user._id);
 
   const token = signToken({
     userId: user._id.toString(),

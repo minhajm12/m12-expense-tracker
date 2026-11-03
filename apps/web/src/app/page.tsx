@@ -32,10 +32,16 @@ import {
   Store,
 } from 'lucide-react';
 import { Logo } from '@/components/ui/logo';
+import dynamic from 'next/dynamic';
 import { formatCurrency, TransactionType } from '@finora/shared';
 import { authFetch, getApiUrl } from '@/lib/api-client';
-import { RecordTransactionModal } from '@/components/transactions/record-transaction-modal';
+import { getCachedData, cachedFetch } from '@/lib/api-cache';
 import { UpcomingMonthlyPayments } from '@/components/dashboard/upcoming-monthly-payments';
+
+const RecordTransactionModal = dynamic(
+  () => import('@/components/transactions/record-transaction-modal').then((m) => m.RecordTransactionModal),
+  { ssr: false }
+);
 import {
   ResponsiveContainer,
   BarChart,
@@ -112,10 +118,16 @@ const CATEGORY_COLORS = ['#10b981', '#3b82f6', '#f59e0b', '#ec4899', '#8b5cf6', 
 
 export default function DashboardPage() {
   const { user, isAuthenticated, isLoading: authLoading } = useAuth();
-  const [data, setData] = useState<DashboardData | null>(null);
-  const [loading, setLoading] = useState(true);
   const [period, setPeriod] = useState('this-month');
   const [showAddTxModal, setShowAddTxModal] = useState(false);
+
+  const getApiUrl = () => process.env.NEXT_PUBLIC_API_URL || 'http://localhost:5000';
+  const dashboardUrl = `${getApiUrl()}/api/v1/analytics/dashboard?period=${period}`;
+
+  // Synchronous cache retrieval for instant 0ms rendering on navigation
+  const cachedInitial = typeof window !== 'undefined' ? getCachedData<DashboardData>(dashboardUrl) : null;
+  const [data, setData] = useState<DashboardData | null>(cachedInitial ? cachedInitial.data : null);
+  const [loading, setLoading] = useState(!cachedInitial);
 
   const creditCardsEnabled = user?.modulePreferences?.creditCards !== false;
   const expenseTrackerEnabled = user?.modulePreferences?.expenseTracker !== false;
@@ -123,61 +135,66 @@ export default function DashboardPage() {
   const recurringEnabled = user?.modulePreferences?.recurringTransactions !== false;
   const investmentEnabled = user?.modulePreferences?.investment !== false;
 
-  const getApiUrl = () => process.env.NEXT_PUBLIC_API_URL || 'http://localhost:5000';
-
-  const abortControllerRef = useRef<AbortController | null>(null);
   const requestIdRef = useRef<number>(0);
 
-  const fetchDashboard = useCallback(async () => {
-    if (!isAuthenticated) {
-      setLoading(false);
-      return;
-    }
-
-    // Cancel in-flight request to prevent race conditions
-    if (abortControllerRef.current) {
-      abortControllerRef.current.abort();
-    }
-    const controller = new AbortController();
-    abortControllerRef.current = controller;
-
-    const currentRequestId = ++requestIdRef.current;
-    setLoading(true);
-
-    try {
-      const res = await authFetch(`${getApiUrl()}/api/v1/analytics/dashboard?period=${period}`, {
-        signal: controller.signal,
-      });
-      const json = await res.json();
-
-      // Ensure stale/superseded responses do not overwrite newer state
-      if (currentRequestId !== requestIdRef.current) {
+  const fetchDashboard = useCallback(
+    async (forceNetwork = false) => {
+      if (!isAuthenticated) {
+        setLoading(false);
         return;
       }
 
-      if (res.ok && json.success) {
-        setData(json.data);
-      } else {
-        toast.error(json.error?.message || 'Failed to fetch dashboard data');
-      }
-    } catch (err: unknown) {
-      if (err instanceof DOMException && err.name === 'AbortError') {
-        return; // Expected cancellation
-      }
-      toast.error('Network error loading analytics');
-    } finally {
-      if (currentRequestId === requestIdRef.current) {
+      const currentUrl = `${getApiUrl()}/api/v1/analytics/dashboard?period=${period}`;
+      const cached = getCachedData<DashboardData>(currentUrl);
+
+      if (cached && !cached.isStale && !forceNetwork) {
+        setData(cached.data);
         setLoading(false);
+        return;
       }
-    }
-  }, [isAuthenticated, period]);
+
+      if (cached) {
+        setData(cached.data);
+      } else {
+        setLoading(true);
+      }
+
+      const currentRequestId = ++requestIdRef.current;
+
+      try {
+        const result = await cachedFetch<DashboardData>(
+          currentUrl,
+          () => authFetch(currentUrl),
+          {
+            staleTime: 30000,
+            cacheTime: 300000,
+            topics: ['transactions', 'accounts', 'credit-cards', 'emi', 'all'],
+            force: forceNetwork,
+          }
+        );
+
+        if (currentRequestId === requestIdRef.current && result) {
+          setData(result);
+        }
+      } catch (err: unknown) {
+        if (!cached) {
+          toast.error('Network error loading analytics');
+        }
+      } finally {
+        if (currentRequestId === requestIdRef.current) {
+          setLoading(false);
+        }
+      }
+    },
+    [isAuthenticated, period]
+  );
 
   useEffect(() => {
-    fetchDashboard();
+    fetchDashboard(false);
   }, [fetchDashboard]);
 
   // Live auto-update: automatically re-queries dashboard whenever transactions/accounts change
-  useDataSync(fetchDashboard, ['transactions', 'accounts', 'credit-cards', 'all']);
+  useDataSync(() => fetchDashboard(true), ['transactions', 'accounts', 'credit-cards', 'emi', 'all']);
 
   if (authLoading) {
     return (
@@ -371,7 +388,7 @@ export default function DashboardPage() {
             ))}
           </div>
 
-          <Button variant="ghost" size="icon" onClick={fetchDashboard} className="h-8 w-8">
+          <Button variant="ghost" size="icon" onClick={() => fetchDashboard(true)} className="h-8 w-8">
             <RefreshCw className={`h-3.5 w-3.5 ${loading ? 'animate-spin' : ''}`} />
           </Button>
 

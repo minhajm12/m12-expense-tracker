@@ -3,6 +3,7 @@
 import React, { createContext, useContext, useState, useEffect, useCallback } from 'react';
 import { UserProfile } from '@finora/shared';
 import { toast } from '@/components/ui/toast';
+import { clearApiCache, setActiveUserForCache } from './api-cache';
 import {
   getAuthToken,
   setAuthToken,
@@ -113,6 +114,10 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   useEffect(() => {
     refreshUser(true);
   }, [refreshUser]);
+
+  useEffect(() => {
+    setActiveUserForCache(user ? user.id : null);
+  }, [user]);
 
   const login = async (email: string, password: string) => {
     if (inFlightRef.current) return { success: false, error: 'Request already in progress' };
@@ -368,6 +373,8 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       // Ignore network failure on logout
     } finally {
       clearAuthToken();
+      clearApiCache();
+      setActiveUserForCache(null);
       setUser(null);
       toast.info('You have been logged out.');
     }

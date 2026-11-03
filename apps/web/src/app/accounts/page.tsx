@@ -54,13 +54,21 @@ import {
 import { BankAccount, AccountType, formatCurrency, ChitFundSummary, TotalCashSummary } from '@finora/shared';
 import { emitDataChange, useDataSync } from '@/lib/data-sync';
 import { authFetch, getApiUrl } from '@/lib/api-client';
+import { cachedFetch, getCachedData } from '@/lib/api-cache';
 
 export default function AccountsPage() {
   const { user, isAuthenticated } = useAuth();
-  const [accounts, setAccounts] = useState<BankAccount[]>([]);
+
+  const accountsUrl = `${getApiUrl()}/api/v1/accounts`;
+  const cashUrl = `${getApiUrl()}/api/v1/accounts/total-cash`;
+
+  const cachedAccs = typeof window !== 'undefined' ? getCachedData<BankAccount[]>(accountsUrl) : null;
+  const cachedCash = typeof window !== 'undefined' ? getCachedData<TotalCashSummary>(cashUrl) : null;
+
+  const [accounts, setAccounts] = useState<BankAccount[]>(cachedAccs ? cachedAccs.data : []);
   const [chitFundSummary, setChitFundSummary] = useState<ChitFundSummary | null>(null);
-  const [totalCashSummary, setTotalCashSummary] = useState<TotalCashSummary | null>(null);
-  const [loading, setLoading] = useState(true);
+  const [totalCashSummary, setTotalCashSummary] = useState<TotalCashSummary | null>(cachedCash ? cachedCash.data : null);
+  const [loading, setLoading] = useState(!cachedAccs);
   const [showAddModal, setShowAddModal] = useState(false);
   const [showEditModal, setShowEditModal] = useState(false);
   const [showCashModal, setShowCashModal] = useState(false);
@@ -118,12 +126,16 @@ export default function AccountsPage() {
     }
   };
 
-  const fetchTotalCash = async () => {
+  const fetchTotalCash = async (forceNetwork = false) => {
     try {
-      const res = await authFetch(`${getApiUrl()}/api/v1/accounts/total-cash`);
-      const json = await res.json();
-      if (res.ok && json.success) {
-        setTotalCashSummary(json.data);
+      const data = await cachedFetch<TotalCashSummary>(cashUrl, () => authFetch(cashUrl), {
+        staleTime: 30000,
+        cacheTime: 300000,
+        topics: ['accounts', 'transactions', 'all'],
+        force: forceNetwork,
+      });
+      if (data) {
+        setTotalCashSummary(data);
       }
     } catch {
       // Non-critical fallback
@@ -205,22 +217,26 @@ export default function AccountsPage() {
     }
   };
 
-  const fetchAccounts = async () => {
-    setLoading(true);
+  const fetchAccounts = async (forceNetwork = false) => {
+    const cachedA = getCachedData<BankAccount[]>(accountsUrl);
+    if (!cachedA) {
+      setLoading(true);
+    }
     try {
-      const res = await fetch(`${getApiUrl()}/api/v1/accounts`, {
-        credentials: 'include',
+      const data = await cachedFetch<BankAccount[]>(accountsUrl, undefined, {
+        staleTime: 30000,
+        cacheTime: 300000,
+        topics: ['accounts', 'all'],
+        force: forceNetwork,
       });
-      const json = await res.json();
-      if (res.ok && json.success) {
-        setAccounts(json.data || []);
-        if (json.data?.length > 0 && !cashAddBankId) {
-          setCashAddBankId(json.data[0].id);
+
+      if (data && Array.isArray(data)) {
+        setAccounts(data);
+        if (data.length > 0 && !cashAddBankId) {
+          setCashAddBankId(data[0].id);
         }
-      } else {
-        toast.error(json.error?.message || 'Failed to fetch accounts');
       }
-      await Promise.all([fetchChitFundSummary(), fetchTotalCash()]);
+      await Promise.all([fetchChitFundSummary(), fetchTotalCash(forceNetwork)]);
     } catch {
       toast.error('Network error loading accounts');
     } finally {
@@ -414,7 +430,7 @@ export default function AccountsPage() {
         </div>
 
         <div className="flex items-center gap-2">
-          <Button onClick={fetchAccounts} variant="outline" size="sm" className="gap-2">
+          <Button onClick={() => fetchAccounts(true)} variant="outline" size="sm" className="gap-2">
             <RefreshCw className={`h-4 w-4 ${loading ? 'animate-spin' : ''}`} />
             Refresh
           </Button>

@@ -15,6 +15,7 @@ import {
   parseDateInput,
 } from '@finora/shared';
 import { emitDataChange } from '@/lib/data-sync';
+import { cachedFetch } from '@/lib/api-cache';
 import { useAuth } from '@/lib/auth-context';
 import { Button } from '@/components/ui/button';
 import { Badge } from '@/components/ui/badge';
@@ -98,34 +99,37 @@ export function RecordTransactionModal({
   const fetchDependencies = useCallback(async () => {
     setLoadingDependencies(true);
     try {
-      const [accsRes, cardsRes, catsRes] = await Promise.all([
-        fetch(`${getApiUrl()}/api/v1/accounts`, { credentials: 'include' }),
-        fetch(`${getApiUrl()}/api/v1/credit-cards`, { credentials: 'include' }),
-        fetch(`${getApiUrl()}/api/v1/categories`, { credentials: 'include' }),
+      const [accsData, cardsData, catsData] = await Promise.all([
+        cachedFetch<BankAccount[]>(`${getApiUrl()}/api/v1/accounts`, undefined, {
+          staleTime: 60000,
+          topics: ['accounts'],
+        }),
+        cachedFetch<CreditCard[]>(`${getApiUrl()}/api/v1/credit-cards`, undefined, {
+          staleTime: 60000,
+          topics: ['credit-cards'],
+        }),
+        cachedFetch<CategoryItem[]>(`${getApiUrl()}/api/v1/categories?enabledOnly=true`, undefined, {
+          staleTime: 60000,
+          topics: ['categories'],
+        }),
       ]);
 
-      const [accsJson, cardsJson, catsJson] = await Promise.all([
-        accsRes.json(),
-        cardsRes.json(),
-        catsRes.json(),
-      ]);
-
-      if (accsJson.success) {
-        setAccounts(accsJson.data || []);
-        if (accsJson.data?.length > 0 && !txAccountId) {
-          setTxAccountId(accsJson.data[0].id);
+      if (accsData && Array.isArray(accsData)) {
+        setAccounts(accsData);
+        if (accsData.length > 0 && !txAccountId) {
+          setTxAccountId(accsData[0].id);
         }
       }
 
-      if (cardsJson.success) {
-        setCreditCards(cardsJson.data || []);
-        if (cardsJson.data?.length > 0 && !txCreditCardId) {
-          setTxCreditCardId(cardsJson.data[0].id);
+      if (cardsData && Array.isArray(cardsData)) {
+        setCreditCards(cardsData);
+        if (cardsData.length > 0 && !txCreditCardId) {
+          setTxCreditCardId(cardsData[0].id);
         }
       }
 
-      if (catsJson.success) {
-        setCategories(catsJson.data || []);
+      if (catsData && Array.isArray(catsData)) {
+        setCategories(catsData);
       }
     } catch {
       // Ignored network errors
@@ -267,6 +271,7 @@ export function RecordTransactionModal({
     setSubmitting(true);
     try {
       const idempotencyKey = `tx-${Date.now()}-${Math.random().toString(36).substring(2, 9)}`;
+      const matchedCategory = effectiveCategories.find((c) => c.name === txCategory);
       const payload = {
         type: txType,
         title: txTitle.trim(),
@@ -274,6 +279,7 @@ export function RecordTransactionModal({
         currency: user?.currency || 'INR',
         date: parseDateInput(txDate).toISOString(),
         category: txCategory,
+        categoryId: matchedCategory?.id || undefined,
         paymentMethod: txPaymentMethod,
         paymentChannel: txPaymentChannel,
         accountId: txPaymentMethod === PaymentMethod.CREDIT_CARD ? undefined : txAccountId || undefined,

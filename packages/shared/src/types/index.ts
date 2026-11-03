@@ -151,6 +151,8 @@ export interface TransactionCategory {
   color?: string;
   subcategories?: string[];
   isCustom: boolean;
+  isEnabled?: boolean;
+  isProtected?: boolean;
 }
 
 export interface Transaction {
@@ -162,6 +164,7 @@ export interface Transaction {
   currency: string;
   date: string;
   category: string;
+  categoryId?: string;
   subcategory?: string;
   paymentMethod: PaymentMethod;
   paymentChannel: PaymentChannel;

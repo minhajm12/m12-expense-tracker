@@ -37,6 +37,7 @@ import {
   getExpenseRefundContext,
 } from '../services/refund';
 import { ChitFundCollection } from '../models/ChitFundCollection';
+import { Category } from '../models/Category';
 import { ChitFundPayout } from '../models/ChitFundPayout';
 import { ChitFundAdjustment } from '../models/ChitFundAdjustment';
 import { EmiRule } from '../models/EmiRule';
@@ -293,30 +294,61 @@ export const listTransactions = async (req: Request, res: Response): Promise<voi
     });
   }
 
-  // Query transactions matching filter
-  // If user explicitly asked for 'lending' or 'borrowing' only, transactions list is empty
-  let txList: any[] = [];
-  if (type !== 'lending' && type !== 'borrowing') {
-    const transactions = await Transaction.find(filter);
-    txList = transactions.map((t) => t.toJSON());
+  let total = 0;
+  let pagedRecords: any[] = [];
+
+  if (!shouldIncludeLending || filteredLbItems.length === 0) {
+    // Standard direct database-level pagination, counting and index sorting
+    const [count, rawDocs] = await Promise.all([
+      Transaction.countDocuments(filter),
+      Transaction.find(filter)
+        .sort({ date: -1, createdAt: -1, _id: -1 })
+        .skip(skip)
+        .limit(pagination.limit)
+        .lean(),
+    ]);
+
+    total = count;
+    pagedRecords = rawDocs.map((t: any) => ({
+      ...t,
+      id: t._id.toString(),
+      _id: t._id.toString(),
+      date: t.date instanceof Date ? t.date.toISOString() : t.date,
+      createdAt: t.createdAt instanceof Date ? t.createdAt.toISOString() : t.createdAt,
+      updatedAt: t.updatedAt instanceof Date ? t.updatedAt.toISOString() : t.updatedAt,
+    }));
+  } else {
+    // Unified transactions with Lending & Borrowing entries
+    let txList: any[] = [];
+    if (type !== 'lending' && type !== 'borrowing') {
+      const transactions = await Transaction.find(filter).lean();
+      txList = transactions.map((t: any) => ({
+        ...t,
+        id: t._id.toString(),
+        _id: t._id.toString(),
+        date: t.date instanceof Date ? t.date.toISOString() : t.date,
+        createdAt: t.createdAt instanceof Date ? t.createdAt.toISOString() : t.createdAt,
+        updatedAt: t.updatedAt instanceof Date ? t.updatedAt.toISOString() : t.updatedAt,
+      }));
+    }
+
+    // Merge and sort deterministically
+    const combined = [...txList, ...filteredLbItems];
+    combined.sort((a, b) => {
+      const timeA = new Date(a.date).getTime();
+      const timeB = new Date(b.date).getTime();
+      if (timeB !== timeA) return timeB - timeA;
+      const createdA = a.createdAt ? new Date(a.createdAt).getTime() : 0;
+      const createdB = b.createdAt ? new Date(b.createdAt).getTime() : 0;
+      if (createdB !== createdA) return createdB - createdA;
+      const idA = String(a.id || a._id || '');
+      const idB = String(b.id || b._id || '');
+      return idB.localeCompare(idA);
+    });
+
+    total = combined.length;
+    pagedRecords = combined.slice(skip, skip + pagination.limit);
   }
-
-  // Merge and sort deterministically
-  const combined = [...txList, ...filteredLbItems];
-  combined.sort((a, b) => {
-    const timeA = new Date(a.date).getTime();
-    const timeB = new Date(b.date).getTime();
-    if (timeB !== timeA) return timeB - timeA;
-    const createdA = a.createdAt ? new Date(a.createdAt).getTime() : 0;
-    const createdB = b.createdAt ? new Date(b.createdAt).getTime() : 0;
-    if (createdB !== createdA) return createdB - createdA;
-    const idA = String(a.id || a._id || '');
-    const idB = String(b.id || b._id || '');
-    return idB.localeCompare(idA);
-  });
-
-  const total = combined.length;
-  const pagedRecords = combined.slice(skip, skip + pagination.limit);
 
   // Enrich paged records with refund context
   const expenseIds = pagedRecords
@@ -330,6 +362,8 @@ export const listTransactions = async (req: Request, res: Response): Promise<voi
           originalExpenseId: { $in: expenseIds },
           status: { $ne: TransactionStatus.CANCELLED },
         })
+          .select('_id amount originalExpenseId')
+          .lean()
       : [];
 
   const refundMapByExpense = new Map<string, number>();
@@ -350,7 +384,9 @@ export const listTransactions = async (req: Request, res: Response): Promise<voi
       ? await Transaction.find({
           _id: { $in: linkedExpenseIds },
           userId,
-        }).select('_id title category date amount')
+        })
+          .select('_id title category date amount')
+          .lean()
       : [];
 
   const originalExpenseMap = new Map(linkedOriginalExpenses.map((e) => [e._id.toString(), e]));
@@ -591,6 +627,17 @@ export const createTransaction = async (req: Request, res: Response): Promise<vo
     }
   }
 
+  let resolvedCategoryId = validated.categoryId ? new mongoose.Types.ObjectId(validated.categoryId) : undefined;
+  if (!resolvedCategoryId && validated.category) {
+    const catDoc = await Category.findOne({
+      userId,
+      name: { $regex: new RegExp(`^${validated.category.trim()}$`, 'i') },
+    });
+    if (catDoc) {
+      resolvedCategoryId = catDoc._id;
+    }
+  }
+
   const transaction = await Transaction.create({
     userId,
     type: validated.type,
@@ -599,6 +646,7 @@ export const createTransaction = async (req: Request, res: Response): Promise<vo
     currency: validated.currency || bankAccount?.currency || 'INR',
     date: parseDateInput(validated.date),
     category: validated.category,
+    categoryId: resolvedCategoryId,
     subcategory: validated.subcategory,
     paymentMethod: validated.paymentMethod,
     paymentChannel: validated.paymentChannel,
@@ -705,7 +753,20 @@ export const updateTransaction = async (req: Request, res: Response): Promise<vo
   if (validated.amount !== undefined) transaction.amount = validated.amount;
   if (validated.type !== undefined) transaction.type = validated.type;
   if (validated.date !== undefined) transaction.date = parseDateInput(validated.date);
-  if (validated.category !== undefined) transaction.category = validated.category;
+  if (validated.category !== undefined) {
+    transaction.category = validated.category;
+    if (validated.categoryId) {
+      transaction.categoryId = new mongoose.Types.ObjectId(validated.categoryId);
+    } else {
+      const catDoc = await Category.findOne({
+        userId,
+        name: { $regex: new RegExp(`^${validated.category.trim()}$`, 'i') },
+      });
+      if (catDoc) {
+        transaction.categoryId = catDoc._id;
+      }
+    }
+  }
   if (validated.subcategory !== undefined) transaction.subcategory = validated.subcategory;
   if (validated.paymentMethod !== undefined) transaction.paymentMethod = validated.paymentMethod;
   if (validated.paymentChannel !== undefined) transaction.paymentChannel = validated.paymentChannel;

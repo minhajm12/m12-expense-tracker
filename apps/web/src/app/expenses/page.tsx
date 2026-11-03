@@ -34,6 +34,7 @@ import {
 } from '@finora/shared';
 import { authFetch, getApiUrl } from '@/lib/api-client';
 import { useDataSync } from '@/lib/data-sync';
+import { cachedFetch, getCachedData } from '@/lib/api-cache';
 import {
   ResponsiveContainer,
   BarChart,
@@ -71,8 +72,12 @@ export default function ExpensesPage() {
   };
 
   const [selectedMonth, setSelectedMonth] = useState<string>(getCurrentMonthKey());
-  const [data, setData] = useState<MonthlyExpensesReportData | null>(null);
-  const [loading, setLoading] = useState<boolean>(true);
+
+  const getExpensesUrl = (month: string) => `${getApiUrl()}/api/v1/reports/expenses-summary?month=${month}`;
+  const cachedExp = typeof window !== 'undefined' ? getCachedData<MonthlyExpensesReportData>(getExpensesUrl(selectedMonth)) : null;
+
+  const [data, setData] = useState<MonthlyExpensesReportData | null>(cachedExp ? cachedExp.data : null);
+  const [loading, setLoading] = useState<boolean>(!cachedExp);
   const [selectedCategory, setSelectedCategory] = useState<string | null>(null);
   const [viewingTransaction, setViewingTransaction] = useState<MonthlyExpenseTransaction | null>(null);
 
@@ -97,29 +102,43 @@ export default function ExpensesPage() {
     setSelectedMonth(getCurrentMonthKey());
   };
 
-  const fetchExpensesReport = async () => {
-    setLoading(true);
+  const fetchExpensesReport = async (forceNetwork = false) => {
+    const currentUrl = getExpensesUrl(selectedMonth);
+    const cached = getCachedData<MonthlyExpensesReportData>(currentUrl);
+    if (!cached) {
+      setLoading(true);
+    } else {
+      setData(cached.data);
+    }
+
     try {
-      const res = await authFetch(`${getApiUrl()}/api/v1/reports/expenses-summary?month=${selectedMonth}`);
-      if (!res.ok) {
-        throw new Error('Failed to load expense report');
-      }
-      const json = await res.json();
-      if (json.success && json.data) {
-        setData(json.data);
+      const result = await cachedFetch<MonthlyExpensesReportData>(
+        currentUrl,
+        () => authFetch(currentUrl),
+        {
+          staleTime: 30000,
+          cacheTime: 300000,
+          topics: ['transactions', 'accounts', 'credit-cards', 'all'],
+          force: forceNetwork,
+        }
+      );
+      if (result) {
+        setData(result);
       }
     } catch (err: any) {
-      toast.error(err.message || 'Error fetching expense report');
+      if (!cached) {
+        toast.error(err.message || 'Error fetching expense report');
+      }
     } finally {
       setLoading(false);
     }
   };
 
   useEffect(() => {
-    fetchExpensesReport();
+    fetchExpensesReport(false);
   }, [selectedMonth]);
 
-  useDataSync(fetchExpensesReport, ['transactions', 'accounts', 'credit-cards']);
+  useDataSync(() => fetchExpensesReport(true), ['transactions', 'accounts', 'credit-cards', 'all']);
 
   // Filtered transactions if a category is selected
   const displayedTransactions = useMemo(() => {
@@ -184,7 +203,7 @@ export default function ExpensesPage() {
           <Button
             variant="outline"
             size="icon"
-            onClick={fetchExpensesReport}
+            onClick={() => fetchExpensesReport(true)}
             className="h-9 w-9"
             title="Refresh"
             disabled={loading}

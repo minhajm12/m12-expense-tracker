@@ -16,6 +16,7 @@ export interface ITransaction extends Document {
   currency: string;
   date: Date;
   category: string;
+  categoryId?: mongoose.Types.ObjectId;
   subcategory?: string;
   paymentMethod: PaymentMethod;
   paymentChannel: PaymentChannel;
@@ -94,6 +95,11 @@ const TransactionSchema = new Schema<ITransaction>(
       type: String,
       required: [true, 'Category is required'],
       trim: true,
+      index: true,
+    },
+    categoryId: {
+      type: Schema.Types.ObjectId,
+      ref: 'Category',
       index: true,
     },
     subcategory: {
@@ -270,6 +276,7 @@ const TransactionSchema = new Schema<ITransaction>(
         ret.emiOccurrenceId = ret.emiOccurrenceId ? ret.emiOccurrenceId.toString() : undefined;
         ret.investmentId = ret.investmentId ? ret.investmentId.toString() : undefined;
         ret.investmentContributionId = ret.investmentContributionId ? ret.investmentContributionId.toString() : undefined;
+        ret.categoryId = ret.categoryId ? ret.categoryId.toString() : undefined;
         ret.originalExpenseId = ret.originalExpenseId ? ret.originalExpenseId.toString() : undefined;
         ret.occurrenceKey = ret.occurrenceKey || undefined;
         delete ret._id;
@@ -281,8 +288,12 @@ const TransactionSchema = new Schema<ITransaction>(
 );
 
 TransactionSchema.index({ userId: 1, date: -1 });
+TransactionSchema.index({ userId: 1, status: 1, date: -1 });
+TransactionSchema.index({ userId: 1, type: 1, status: 1, date: -1 });
 TransactionSchema.index({ userId: 1, accountId: 1, date: -1 });
+TransactionSchema.index({ userId: 1, creditCardId: 1, date: -1 });
 TransactionSchema.index({ userId: 1, category: 1, date: -1 });
+TransactionSchema.index({ userId: 1, categoryId: 1, date: -1 });
 TransactionSchema.index({ userId: 1, type: 1, date: -1 });
 TransactionSchema.index({ userId: 1, originalExpenseId: 1 });
 TransactionSchema.index(

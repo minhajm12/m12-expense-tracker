@@ -7,16 +7,24 @@ import {
 
 export interface ICategory extends Document {
   _id: mongoose.Types.ObjectId;
-  userId?: mongoose.Types.ObjectId;
+  userId?: mongoose.Types.ObjectId | null;
   name: string;
   type: "income" | "expense" | "investment";
   icon: string;
   color: string;
   subcategories: string[];
   isCustom: boolean;
+  isEnabled: boolean;
+  isProtected: boolean;
   createdAt: Date;
   updatedAt: Date;
 }
+
+export const SYSTEM_PROTECTED_CATEGORIES = new Set([
+  'refunds received',
+  'emi',
+  'chits',
+]);
 
 const CategorySchema = new Schema<ICategory>(
   {
@@ -54,6 +62,15 @@ const CategorySchema = new Schema<ICategory>(
       type: Boolean,
       default: false,
     },
+    isEnabled: {
+      type: Boolean,
+      default: true,
+      index: true,
+    },
+    isProtected: {
+      type: Boolean,
+      default: false,
+    },
   },
   {
     timestamps: true,
@@ -61,6 +78,8 @@ const CategorySchema = new Schema<ICategory>(
       transform: (_doc: any, ret: Record<string, any>) => {
         ret.id = ret._id ? ret._id.toString() : undefined;
         ret.userId = ret.userId ? ret.userId.toString() : undefined;
+        ret.isEnabled = ret.isEnabled !== false;
+        ret.isProtected = Boolean(ret.isProtected);
         delete ret._id;
         delete ret.__v;
         return ret;
@@ -75,6 +94,53 @@ export const Category: Model<ICategory> =
   mongoose.models.Category ||
   mongoose.model<ICategory>("Category", CategorySchema);
 
+export const ensureUserCategories = async (
+  userId: mongoose.Types.ObjectId
+): Promise<void> => {
+  const existingCount = await Category.countDocuments({ userId });
+  if (existingCount > 0) {
+    return;
+  }
+
+  const defaultDocs = [
+    ...DEFAULT_INCOME_CATEGORIES.map((c) => ({
+      userId,
+      name: c.name,
+      type: "income" as const,
+      icon: c.icon,
+      color: c.color,
+      isCustom: false,
+      isEnabled: true,
+      isProtected: SYSTEM_PROTECTED_CATEGORIES.has(c.name.trim().toLowerCase()),
+      subcategories: [],
+    })),
+    ...DEFAULT_EXPENSE_CATEGORIES.map((c) => ({
+      userId,
+      name: c.name,
+      type: "expense" as const,
+      icon: c.icon,
+      color: c.color,
+      isCustom: false,
+      isEnabled: true,
+      isProtected: SYSTEM_PROTECTED_CATEGORIES.has(c.name.trim().toLowerCase()),
+      subcategories: [],
+    })),
+    ...DEFAULT_INVESTMENT_CATEGORIES.map((c) => ({
+      userId,
+      name: c.name,
+      type: "investment" as const,
+      icon: c.icon,
+      color: c.color,
+      isCustom: false,
+      isEnabled: true,
+      isProtected: SYSTEM_PROTECTED_CATEGORIES.has(c.name.trim().toLowerCase()),
+      subcategories: [],
+    })),
+  ];
+
+  await Category.insertMany(defaultDocs);
+};
+
 export const seedDefaultCategories = async (): Promise<{ seeded: number; missingNames: string[] }> => {
   const defaultDocs = [
     ...DEFAULT_INCOME_CATEGORIES.map((c) => ({
@@ -84,6 +150,8 @@ export const seedDefaultCategories = async (): Promise<{ seeded: number; missing
       icon: c.icon,
       color: c.color,
       isCustom: false,
+      isEnabled: true,
+      isProtected: SYSTEM_PROTECTED_CATEGORIES.has(c.name.trim().toLowerCase()),
       subcategories: [],
     })),
     ...DEFAULT_EXPENSE_CATEGORIES.map((c) => ({
@@ -93,6 +161,8 @@ export const seedDefaultCategories = async (): Promise<{ seeded: number; missing
       icon: c.icon,
       color: c.color,
       isCustom: false,
+      isEnabled: true,
+      isProtected: SYSTEM_PROTECTED_CATEGORIES.has(c.name.trim().toLowerCase()),
       subcategories: [],
     })),
     ...DEFAULT_INVESTMENT_CATEGORIES.map((c) => ({
@@ -102,6 +172,8 @@ export const seedDefaultCategories = async (): Promise<{ seeded: number; missing
       icon: c.icon,
       color: c.color,
       isCustom: false,
+      isEnabled: true,
+      isProtected: SYSTEM_PROTECTED_CATEGORIES.has(c.name.trim().toLowerCase()),
       subcategories: [],
     })),
   ];

@@ -34,33 +34,71 @@ export const getDashboardAnalytics = async (
 ) => {
   const dateRange = resolveDateRange(period, customStart, customEnd);
 
-  // 1. Fetch all accounts and cards for the user
-  const [bankAccounts, creditCards] = await Promise.all([
-    BankAccount.find({ userId, isArchived: false }),
-    CreditCard.find({ userId, isArchived: false }),
+  // Calculate 6-month historical boundary
+  const currentMonthDate = new Date();
+  const sixMonthsAgoDate = new Date(currentMonthDate.getFullYear(), currentMonthDate.getMonth() - 5, 1);
+  const sixMonthsStart = getStartOfDay(new Date(Date.UTC(sixMonthsAgoDate.getFullYear(), sixMonthsAgoDate.getMonth(), 1, 0, 0, 0)));
+  const sixMonthsEnd = getEndOfDay(new Date(Date.UTC(currentMonthDate.getFullYear(), currentMonthDate.getMonth() + 1, 0, 23, 59, 59)));
+
+  // 1. Concurrently fetch all independent dashboard datasets using lean queries
+  const [
+    bankAccounts,
+    creditCards,
+    periodTransactions,
+    sixMonthsTransactions,
+    recentTransactions,
+  ] = await Promise.all([
+    BankAccount.find({ userId, isArchived: false }).lean(),
+    CreditCard.find({ userId, isArchived: false }).lean(),
+    Transaction.find({
+      userId,
+      status: TransactionStatus.COMPLETED,
+      date: { $gte: dateRange.startDate, $lte: dateRange.endDate },
+    })
+      .select('_id amount type category paymentMethod paymentChannel refundClassification originalExpenseId date')
+      .lean(),
+    Transaction.find({
+      userId,
+      status: TransactionStatus.COMPLETED,
+      date: { $gte: sixMonthsStart, $lte: sixMonthsEnd },
+    })
+      .select('_id amount type category refundClassification originalExpenseId date')
+      .lean(),
+    Transaction.find({ userId })
+      .sort({ date: -1, createdAt: -1 })
+      .limit(8)
+      .lean(),
   ]);
 
-  const totalBankBalances = bankAccounts.reduce((sum, a) => safeAdd(sum, a.currentBalance || 0), 0);
-  const totalCreditCardOutstanding = creditCards.reduce((sum, c) => safeAdd(sum, c.currentOutstanding || 0), 0);
-  const totalAvailableCredit = creditCards.reduce((sum, c) => safeAdd(sum, c.availableCredit || 0), 0);
+  const totalBankBalances = bankAccounts.reduce((sum, a: any) => safeAdd(sum, a.currentBalance || 0), 0);
+  const totalCreditCardOutstanding = creditCards.reduce((sum, c: any) => safeAdd(sum, c.currentOutstanding || 0), 0);
+  const totalAvailableCredit = creditCards.reduce((sum, c: any) => safeAdd(sum, c.availableCredit || 0), 0);
 
-  // 2. Fetch completed transactions in date range
-  const periodTransactions = await Transaction.find({
-    userId,
-    status: TransactionStatus.COMPLETED,
-    date: { $gte: dateRange.startDate, $lte: dateRange.endDate },
-  });
+  // 2. Batch-collect linked refunds across both the period and 6-month window in a single query
+  const expenseIdsSet = new Set<string>();
+  for (const tx of periodTransactions) {
+    if (tx.type === TransactionType.EXPENSE) {
+      expenseIdsSet.add(tx._id.toString());
+    }
+  }
+  for (const tx of sixMonthsTransactions) {
+    if (tx.type === TransactionType.EXPENSE) {
+      expenseIdsSet.add(tx._id.toString());
+    }
+  }
 
-  // Collect linked refunds for expenses in this period
-  const expenseIds = periodTransactions
-    .filter((tx) => tx.type === TransactionType.EXPENSE)
-    .map((tx) => tx._id);
+  const allExpenseIds = Array.from(expenseIdsSet).map((id) => new mongoose.Types.ObjectId(id));
 
-  const linkedRefunds = await Transaction.find({
-    userId,
-    originalExpenseId: { $in: expenseIds },
-    status: { $ne: TransactionStatus.CANCELLED },
-  });
+  const linkedRefunds =
+    allExpenseIds.length > 0
+      ? await Transaction.find({
+          userId,
+          originalExpenseId: { $in: allExpenseIds },
+          status: { $ne: TransactionStatus.CANCELLED },
+        })
+          .select('_id amount originalExpenseId')
+          .lean()
+      : [];
 
   const expenseRefundCentsMap = new Map<string, number>();
   for (const r of linkedRefunds) {
@@ -70,7 +108,7 @@ export const getDashboardAnalytics = async (
     }
   }
 
-  // Calculate Income, Expense (excluding transfers and repayments)
+  // 3. Calculate Period Income and Net Expense
   let periodIncomeCents = 0;
   let periodExpenseCents = 0;
   const categoryTotals: Record<string, number> = {};
@@ -115,12 +153,10 @@ export const getDashboardAnalytics = async (
         offlineExpenseCents += netCents;
       }
     } else if (tx.type === TransactionType.CREDIT_CARD_REFUND) {
-      // Refunds reduce net expenses if not already linked to an expense
       if (!tx.originalExpenseId) {
         periodExpenseCents = Math.max(0, periodExpenseCents - amountCents);
       }
     }
-    // Transfers and Credit Card Repayments are explicitly excluded from income/expense totals!
   }
 
   const periodIncome = fromCents(periodIncomeCents);
@@ -129,7 +165,7 @@ export const getDashboardAnalytics = async (
   const savings = Math.max(0, netCashFlow);
   const savingsRate = periodIncome > 0 ? Math.max(0, Math.round((netCashFlow / periodIncome) * 100)) : 0;
 
-  // 3. Category spending breakdown formatted for Pie / Bar charts
+  // 4. Category spending breakdown formatted for Pie / Bar charts
   const categoryBreakdown = Object.entries(categoryTotals)
     .map(([name, value]) => ({
       name,
@@ -137,7 +173,7 @@ export const getDashboardAnalytics = async (
     }))
     .sort((a, b) => b.value - a.value);
 
-  // 4. Online vs Offline Channel Breakdown
+  // 5. Online vs Offline Channel Breakdown
   const totalChannelExpense = fromCents(onlineExpenseCents + offlineExpenseCents);
   const channelBreakdown = [
     {
@@ -152,7 +188,7 @@ export const getDashboardAnalytics = async (
     },
   ];
 
-  // 5. Payment method breakdown
+  // 6. Payment method breakdown
   const paymentMethodBreakdown = Object.entries(paymentMethodTotals).map(([method, data]) => ({
     method,
     name: method.replace('_', ' ').toUpperCase(),
@@ -160,9 +196,8 @@ export const getDashboardAnalytics = async (
     count: data.count,
   }));
 
-  // 6. Monthly Spending & Income Trend (Last 6 Months)
+  // 7. Monthly Spending & Income Trend computed entirely in-memory from sixMonthsTransactions
   const monthlyTrend: Array<{ month: string; income: number; expense: number; net: number }> = [];
-  const currentMonthDate = new Date();
 
   for (let i = 5; i >= 0; i--) {
     const d = new Date(currentMonthDate.getFullYear(), currentMonthDate.getMonth() - i, 1);
@@ -170,31 +205,13 @@ export const getDashboardAnalytics = async (
     const monthEnd = getEndOfDay(new Date(Date.UTC(d.getFullYear(), d.getMonth() + 1, 0, 12, 0, 0)));
     const monthLabel = d.toLocaleString('default', { month: 'short' });
 
-    // We can compute quickly for the month
-    const mTransactions = await Transaction.find({
-      userId,
-      status: TransactionStatus.COMPLETED,
-      date: { $gte: monthStart, $lte: monthEnd },
-    });
-
-    const mExpenseIds = mTransactions.filter((t) => t.type === TransactionType.EXPENSE).map((t) => t._id);
-    const mLinkedRefunds = await Transaction.find({
-      userId,
-      originalExpenseId: { $in: mExpenseIds },
-      status: { $ne: TransactionStatus.CANCELLED },
-    });
-    const mRefMap = new Map<string, number>();
-    for (const r of mLinkedRefunds) {
-      if (r.originalExpenseId) {
-        const key = r.originalExpenseId.toString();
-        mRefMap.set(key, (mRefMap.get(key) || 0) + toCents(r.amount));
-      }
-    }
-
     let mIncomeCents = 0;
     let mExpenseCents = 0;
 
-    for (const t of mTransactions) {
+    for (const t of sixMonthsTransactions) {
+      const tDate = new Date(t.date);
+      if (tDate < monthStart || tDate > monthEnd) continue;
+
       const amtCents = toCents(t.amount);
       if (t.type === TransactionType.INCOME) {
         const isRef =
@@ -204,7 +221,7 @@ export const getDashboardAnalytics = async (
           t.refundClassification === RefundClassification.PURCHASE_CASHBACK;
         if (!isRef) mIncomeCents += amtCents;
       } else if (t.type === TransactionType.EXPENSE) {
-        const rCents = mRefMap.get(t._id.toString()) || 0;
+        const rCents = expenseRefundCentsMap.get(t._id.toString()) || 0;
         mExpenseCents += Math.max(0, amtCents - rCents);
       } else if (t.type === TransactionType.CREDIT_CARD_REFUND && !t.originalExpenseId) {
         mExpenseCents = Math.max(0, mExpenseCents - amtCents);
@@ -222,21 +239,22 @@ export const getDashboardAnalytics = async (
     });
   }
 
-  // 7. Recent Transactions (last 8)
-  const recentTransactions = await Transaction.find({ userId })
-    .sort({ date: -1, createdAt: -1 })
-    .limit(8);
-
-  // 8. Upcoming Credit Card Due Dates (cards with outstanding balance)
+  // 8. Upcoming Credit Card Due Dates
   const upcomingPayments = creditCards
-    .filter((c) => c.currentOutstanding > 0)
-    .map((c) => ({
+    .filter((c: any) => c.currentOutstanding > 0)
+    .map((c: any) => ({
       cardId: c._id.toString(),
       cardNickname: c.cardNickname,
       issuingBank: c.issuingBank,
       outstanding: c.currentOutstanding,
       dueDay: c.paymentDueDay,
     }));
+
+  const formatDoc = (doc: any) => ({
+    ...doc,
+    id: doc._id.toString(),
+    _id: doc._id.toString(),
+  });
 
   return {
     kpis: {
@@ -257,9 +275,9 @@ export const getDashboardAnalytics = async (
       channelBreakdown,
       paymentMethodBreakdown,
     },
-    recentTransactions: recentTransactions.map((t) => t.toJSON()),
+    recentTransactions: recentTransactions.map(formatDoc),
     upcomingPayments,
-    bankAccounts: bankAccounts.map((a) => a.toJSON()),
-    creditCards: creditCards.map((c) => c.toJSON()),
+    bankAccounts: bankAccounts.map(formatDoc),
+    creditCards: creditCards.map(formatDoc),
   };
 };

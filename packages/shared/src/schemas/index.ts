@@ -200,6 +200,10 @@ export const baseTransactionSchema = z.object({
   currency: z.string().length(3).default('INR'),
   date: flexibleDateSchema,
   category: z.string().min(1, 'Category is required'),
+  categoryId: z
+    .string()
+    .optional()
+    .transform((val) => (!val ? undefined : val)),
   subcategory: z.string().max(100).optional(),
   paymentMethod: z.nativeEnum(PaymentMethod),
   paymentChannel: z.nativeEnum(PaymentChannel),

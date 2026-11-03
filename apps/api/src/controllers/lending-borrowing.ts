@@ -46,7 +46,9 @@ const populateBankAccountNames = async (
 export const getLendingBorrowingSummary = async (req: Request, res: Response): Promise<void> => {
   const userId = req.user!._id;
 
-  const records = await LendingBorrowing.find({ userId });
+  const records = await LendingBorrowing.find({ userId })
+    .select('type amount settledAmount outstandingAmount status')
+    .lean();
 
   let totalLent = 0;
   let lentReceivedBack = 0;

@@ -10,6 +10,7 @@
     "typecheck": "npm run build --workspace=@finora/shared && tsc --noEmit",
     "seed:categories": "tsx src/scripts/seed-categories.ts",
     "cleanup:orphaned-emis": "tsx src/scripts/cleanup-orphaned-emis.ts",
+    "migrate:user-categories": "tsx src/scripts/migrate-user-categories.ts",
     "test": "vitest run",
     "test:watch": "vitest"
   },

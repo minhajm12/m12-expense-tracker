@@ -26,6 +26,7 @@ import {
 import { formatCurrency, MonthlyIncomeReportData } from '@finora/shared';
 import { authFetch, getApiUrl } from '@/lib/api-client';
 import { useDataSync } from '@/lib/data-sync';
+import { cachedFetch, getCachedData } from '@/lib/api-cache';
 import {
   ResponsiveContainer,
   BarChart,
@@ -82,8 +83,12 @@ export default function IncomePage() {
   };
 
   const [selectedMonth, setSelectedMonth] = useState<string>(getCurrentMonthKey());
-  const [data, setData] = useState<MonthlyIncomeReportData | null>(null);
-  const [loading, setLoading] = useState<boolean>(true);
+
+  const getIncomeUrl = (month: string) => `${getApiUrl()}/api/v1/reports/income-summary?month=${month}`;
+  const cachedInc = typeof window !== 'undefined' ? getCachedData<MonthlyIncomeReportData>(getIncomeUrl(selectedMonth)) : null;
+
+  const [data, setData] = useState<MonthlyIncomeReportData | null>(cachedInc ? cachedInc.data : null);
+  const [loading, setLoading] = useState<boolean>(!cachedInc);
   const [selectedCategory, setSelectedCategory] = useState<string | null>(null);
   const [viewingTransaction, setViewingTransaction] = useState<IncomeTxItem | null>(null);
 
@@ -115,23 +120,43 @@ export default function IncomePage() {
     setSelectedMonth(getCurrentMonthKey());
   };
 
-  const fetchIncomeReport = async () => {
-    setLoading(true);
+  const fetchIncomeReport = async (forceNetwork = false) => {
+    const currentUrl = getIncomeUrl(selectedMonth);
+    const cached = getCachedData<MonthlyIncomeReportData>(currentUrl);
+    if (!cached) {
+      setLoading(true);
+    } else {
+      setData(cached.data);
+    }
+
     try {
-      const res = await authFetch(`${getApiUrl()}/api/v1/reports/income-summary?month=${selectedMonth}`);
-      if (!res.ok) {
-        throw new Error('Failed to load income report');
-      }
-      const json = await res.json();
-      if (json.success && json.data) {
-        setData(json.data);
+      const result = await cachedFetch<MonthlyIncomeReportData>(
+        currentUrl,
+        () => authFetch(currentUrl),
+        {
+          staleTime: 30000,
+          cacheTime: 300000,
+          topics: ['transactions', 'accounts', 'all'],
+          force: forceNetwork,
+        }
+      );
+      if (result) {
+        setData(result);
       }
     } catch (err: any) {
-      toast.error(err.message || 'Error fetching income report');
+      if (!cached) {
+        toast.error(err.message || 'Error fetching income report');
+      }
     } finally {
       setLoading(false);
     }
   };
+
+  useEffect(() => {
+    fetchIncomeReport(false);
+  }, [selectedMonth]);
+
+  useDataSync(() => fetchIncomeReport(true), ['transactions', 'accounts', 'all']);
 
   // Open Active Income Categories configuration modal
   const openCategoriesModal = async () => {
@@ -289,7 +314,7 @@ export default function IncomePage() {
           <Button
             variant="outline"
             size="icon"
-            onClick={fetchIncomeReport}
+            onClick={() => fetchIncomeReport(true)}
             className="h-9 w-9"
             title="Refresh"
             disabled={loading}

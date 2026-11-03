@@ -242,12 +242,15 @@ export async function computeCardOutstandingBreakdown(
     new Date()
   );
 
-  // Fetch all transactions for this card
+  // Fetch all transactions for this card with lean query and tight projection
   const transactions = await Transaction.find({
     userId,
     creditCardId: card._id,
     status: TransactionStatus.COMPLETED,
-  }).sort({ date: 1 });
+  })
+    .select('_id amount type date isPastRecorded liabilitySettled')
+    .sort({ date: 1 })
+    .lean();
 
   // 1. Separate transactions into ongoing vs previous cycles
   let ongoingDebitsCents = 0;

@@ -619,25 +619,26 @@ export async function getMonthlyIncomeSummary(
     timeZone: 'Asia/Kolkata',
   });
 
-  // Fetch user's configured income categories
-  const user = await User.findById(userId);
-  const configuredCategories =
-    user?.preferences?.incomeCategories && user.preferences.incomeCategories.length > 0
-      ? user.preferences.incomeCategories
-      : ['Salary', 'Freelance income'];
-
-  const configuredSet = new Set(configuredCategories.map((c) => c.trim().toLowerCase()));
-
-  // Query only genuine completed income transactions for the month in Asia/Kolkata
-  const [transactions, bankAccounts] = await Promise.all([
+  // Fetch user's configured income categories in parallel with transactions and accounts
+  const [user, transactions, bankAccounts] = await Promise.all([
+    User.findById(userId).select('preferences.incomeCategories').lean(),
     Transaction.find({
       userId,
       status: TransactionStatus.COMPLETED,
       type: TransactionType.INCOME,
       date: { $gte: startDate, $lte: endDate },
-    }).sort({ date: -1 }),
-    BankAccount.find({ userId }),
+    })
+      .sort({ date: -1 })
+      .lean(),
+    BankAccount.find({ userId }).select('_id accountName').lean(),
   ]);
+
+  const configuredCategories =
+    user?.preferences?.incomeCategories && user.preferences.incomeCategories.length > 0
+      ? user.preferences.incomeCategories
+      : ['Salary', 'Freelance income'];
+
+  const configuredSet = new Set(configuredCategories.map((c: string) => c.trim().toLowerCase()));
 
   const bankMap = new Map(bankAccounts.map((a) => [a._id.toString(), a.accountName]));
   const daysInMonth = new Date(year, month, 0).getDate();
@@ -901,28 +902,32 @@ export async function getMonthlyExpensesSummary(
       status: TransactionStatus.COMPLETED,
       type: { $in: [TransactionType.EXPENSE, TransactionType.CREDIT_CARD_REFUND] },
       date: { $gte: startDate, $lte: endDate },
-    }).sort({ date: -1 }),
-    BankAccount.find({ userId }),
-    CreditCard.find({ userId }),
+    })
+      .sort({ date: -1 })
+      .lean(),
+    BankAccount.find({ userId }).select('_id accountName').lean(),
+    CreditCard.find({ userId }).select('_id cardNickname').lean(),
   ]);
 
   const expenseIds = transactions
-    .filter((tx) => tx.type === TransactionType.EXPENSE)
-    .map((tx) => tx._id);
+    .filter((tx: any) => tx.type === TransactionType.EXPENSE)
+    .map((tx: any) => tx._id);
 
   const [linkedRefundsDocs, unlinkedRefundsList] = await Promise.all([
     Transaction.find({
       userId,
       originalExpenseId: { $in: expenseIds },
       status: { $ne: TransactionStatus.CANCELLED },
-    }).sort({ date: -1 }),
+    })
+      .sort({ date: -1 })
+      .lean(),
     Transaction.find({
       userId,
       status: TransactionStatus.COMPLETED,
       type: TransactionType.INCOME,
       refundClassification: RefundClassification.UNLINKED_REFUND,
       date: { $gte: startDate, $lte: endDate },
-    }),
+    }).lean(),
   ]);
 
   const bankMap = new Map(bankAccounts.map((a) => [a._id.toString(), a.accountName]));

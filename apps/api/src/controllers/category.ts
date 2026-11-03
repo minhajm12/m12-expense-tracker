@@ -1,90 +1,748 @@
-import { Request, Response } from 'express';
-import { Category, seedDefaultCategories } from '../models/Category';
-import { sendSuccess, sendError } from '../utils/api-response';
+import { Request, Response, NextFunction } from 'express';
+import mongoose from 'mongoose';
+import { Category, ensureUserCategories, SYSTEM_PROTECTED_CATEGORIES } from '../models/Category';
+import { Transaction } from '../models/Transaction';
+import { User } from '../models/User';
+import { sendSuccess, sendError, AppError } from '../utils/api-response';
+import { TransactionType, TransactionStatus, fromCents, toCents, safeSubtract } from '@finora/shared';
 
+/**
+ * GET /api/v1/categories
+ * List categories for the authenticated user with optional type and enabledOnly filters.
+ */
 export const listCategories = async (req: Request, res: Response): Promise<void> => {
-  const userId = req.user!._id;
-  const { type } = req.query;
+  const userId = new mongoose.Types.ObjectId(req.user!._id);
+  const { type, enabledOnly } = req.query;
 
-  // Ensure default categories exist
-  await seedDefaultCategories();
+  // Guarantee user-isolated categories exist
+  await ensureUserCategories(userId);
 
-  const filter: Record<string, unknown> = {
-    $or: [{ userId: null }, { userId }],
-  };
+  const filter: Record<string, unknown> = { userId };
 
   if (type === 'income' || type === 'expense' || type === 'investment') {
     filter.type = type;
   }
 
-  const categories = await Category.find(filter).sort({ isCustom: 1, name: 1 });
+  if (enabledOnly === 'true') {
+    filter.isEnabled = { $ne: false };
+  }
+
+  const categories = await Category.find(filter).sort({ isProtected: -1, isCustom: 1, name: 1 });
   sendSuccess(res, categories.map((c) => c.toJSON()));
 };
 
+/**
+ * POST /api/v1/categories
+ * Create a new custom category for the user.
+ */
 export const createCategory = async (req: Request, res: Response): Promise<void> => {
-  const userId = req.user!._id;
-  const { name, type, icon, color, subcategories } = req.body;
+  const userId = new mongoose.Types.ObjectId(req.user!._id);
+  const { name, type, icon, color, subcategories, isEnabled } = req.body;
 
-  if (!name || !type || !['income', 'expense', 'investment'].includes(type)) {
-    sendError(res, 'Valid name and type (income, expense, or investment) are required', 400, 'INVALID_INPUT');
+  if (!name || typeof name !== 'string' || !name.trim()) {
+    sendError(res, 'Category name is required', 400, 'INVALID_NAME');
     return;
   }
 
-  // Check if name already exists for this user
+  const trimmedName = name.trim();
+  if (trimmedName.toLowerCase() === 'uncategorized') {
+    sendError(res, 'Cannot create a category named "Uncategorized"', 400, 'RESERVED_NAME');
+    return;
+  }
+
+  if (!type || !['income', 'expense', 'investment'].includes(type)) {
+    sendError(res, 'Valid type (income, expense, or investment) is required', 400, 'INVALID_TYPE');
+    return;
+  }
+
+  // Ensure default categories exist first
+  await ensureUserCategories(userId);
+
+  // Check for duplicate category name within this user and category type (case-insensitive)
   const existing = await Category.findOne({
-    name: name.trim(),
+    userId,
     type,
-    $or: [{ userId: null }, { userId }],
+    name: { $regex: new RegExp(`^${trimmedName.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}$`, 'i') },
   });
 
   if (existing) {
-    sendError(res, 'A category with this name already exists', 409, 'CATEGORY_EXISTS');
+    sendError(res, `A ${type} category named "${trimmedName}" already exists`, 409, 'CATEGORY_EXISTS');
     return;
   }
 
   const category = await Category.create({
     userId,
-    name: name.trim(),
+    name: trimmedName,
     type,
-    icon: icon || 'Folder',
-    color: color || '#10b981',
+    icon: icon || (type === 'income' ? 'TrendingUp' : 'ShoppingBag'),
+    color: color || (type === 'income' ? '#10b981' : '#f97316'),
     subcategories: Array.isArray(subcategories) ? subcategories : [],
     isCustom: true,
+    isEnabled: isEnabled !== false,
+    isProtected: false,
   });
 
   sendSuccess(res, category.toJSON(), 'Category created successfully', 201);
 };
 
+/**
+ * PATCH /api/v1/categories/:id
+ * Update category details, toggle enabled/disabled status.
+ */
 export const updateCategory = async (req: Request, res: Response): Promise<void> => {
-  const userId = req.user!._id;
+  const userId = new mongoose.Types.ObjectId(req.user!._id);
   const { id } = req.params;
-  const { name, icon, color, subcategories } = req.body;
+  const { name, icon, color, subcategories, isEnabled } = req.body;
 
-  const category = await Category.findOne({ _id: id, userId });
-  if (!category) {
-    sendError(res, 'Category not found or cannot modify system default category', 404, 'CATEGORY_NOT_FOUND');
+  if (!mongoose.Types.ObjectId.isValid(id)) {
+    sendError(res, 'Invalid category ID', 400, 'INVALID_ID');
     return;
   }
 
-  if (name) category.name = name.trim();
-  if (icon) category.icon = icon;
-  if (color) category.color = color;
+  const category = await Category.findOne({ _id: id, userId });
+  if (!category) {
+    sendError(res, 'Category not found', 404, 'CATEGORY_NOT_FOUND');
+    return;
+  }
+
+  // Check if trying to disable a protected category
+  if (isEnabled === false) {
+    if (category.name.trim().toLowerCase() === 'refunds received') {
+      sendError(res, 'The "Refunds received" category is required for refund tracking and cannot be disabled', 400, 'CANNOT_DISABLE_REFUNDS');
+      return;
+    }
+  }
+
+  if (isEnabled !== undefined) {
+    category.isEnabled = Boolean(isEnabled);
+  }
+
+  if (name && typeof name === 'string' && name.trim()) {
+    const trimmedName = name.trim();
+    if (trimmedName.toLowerCase() === 'uncategorized') {
+      sendError(res, 'Cannot rename a category to "Uncategorized"', 400, 'RESERVED_NAME');
+      return;
+    }
+
+    if (trimmedName.toLowerCase() !== category.name.toLowerCase()) {
+      const duplicate = await Category.findOne({
+        userId,
+        type: category.type,
+        _id: { $ne: category._id },
+        name: { $regex: new RegExp(`^${trimmedName.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}$`, 'i') },
+      });
+      if (duplicate) {
+        sendError(res, `Another ${category.type} category with this name already exists`, 409, 'CATEGORY_EXISTS');
+        return;
+      }
+
+      // Rename category and update historical transaction references to maintain consistency
+      const oldName = category.name;
+      category.name = trimmedName;
+
+      await Transaction.updateMany(
+        { userId, $or: [{ categoryId: category._id }, { category: oldName }] },
+        { $set: { category: trimmedName } }
+      );
+    }
+  }
+
+  if (icon && typeof icon === 'string') category.icon = icon;
+  if (color && typeof color === 'string') category.color = color;
   if (Array.isArray(subcategories)) category.subcategories = subcategories;
 
   await category.save();
   sendSuccess(res, category.toJSON(), 'Category updated successfully');
 };
 
+/**
+ * DELETE /api/v1/categories/:id
+ * Permanently delete a category. Transitions linked transactions to Uncategorized.
+ */
 export const deleteCategory = async (req: Request, res: Response): Promise<void> => {
-  const userId = req.user!._id;
+  const userId = new mongoose.Types.ObjectId(req.user!._id);
   const { id } = req.params;
 
-  const category = await Category.findOne({ _id: id, userId });
-  if (!category) {
-    sendError(res, 'Category not found or cannot delete system default category', 404, 'CATEGORY_NOT_FOUND');
+  if (!mongoose.Types.ObjectId.isValid(id)) {
+    sendError(res, 'Invalid category ID', 400, 'INVALID_ID');
     return;
   }
 
+  const category = await Category.findOne({ _id: id, userId });
+  if (!category) {
+    sendError(res, 'Category not found', 404, 'CATEGORY_NOT_FOUND');
+    return;
+  }
+
+  // Prevent deleting protected system categories
+  const normalizedName = category.name.trim().toLowerCase();
+  if (category.isProtected || SYSTEM_PROTECTED_CATEGORIES.has(normalizedName)) {
+    sendError(res, `Protected system category "${category.name}" cannot be deleted`, 400, 'PROTECTED_CATEGORY');
+    return;
+  }
+
+  // Check if user has active income categories configured with this category
+  const user = await User.findById(userId);
+  if (user?.preferences?.incomeCategories?.includes(category.name)) {
+    user.preferences.incomeCategories = user.preferences.incomeCategories.filter((c) => c !== category.name);
+    await user.save();
+  }
+
+  // 1. Transition all historical transactions referencing this category to "Uncategorized"
+  const updateRes = await Transaction.updateMany(
+    {
+      userId,
+      $or: [
+        { categoryId: category._id },
+        { category: category.name },
+      ],
+    },
+    {
+      $set: {
+        category: 'Uncategorized',
+        categoryId: null,
+      },
+    }
+  );
+
+  // 2. Permanently delete the category document
   await Category.deleteOne({ _id: category._id });
-  sendSuccess(res, null, 'Category deleted successfully');
+
+  sendSuccess(
+    res,
+    {
+      id: category._id.toString(),
+      name: category.name,
+      affectedTransactionsCount: updateRes.modifiedCount,
+    },
+    `Category "${category.name}" permanently deleted. ${updateRes.modifiedCount} transaction(s) transitioned to Uncategorized.`
+  );
+};
+
+/**
+ * GET /api/v1/categories/analytics
+ * Returns all-time category-wise totals, transaction counts, and percentages.
+ */
+export const getCategoryWiseAnalytics = async (req: Request, res: Response): Promise<void> => {
+  const userId = new mongoose.Types.ObjectId(req.user!._id);
+  const typeParam = typeof req.query.type === 'string' ? req.query.type.toLowerCase() : 'expense';
+  const type = typeParam === 'income' ? 'income' : 'expense';
+
+  // Ensure user categories exist
+  await ensureUserCategories(userId);
+
+  // Fetch all user categories for this type
+  const userCategories = await Category.find({ userId, type });
+  const categoryMap = new Map<string, {
+    categoryDoc: typeof userCategories[0];
+    count: number;
+    grossCents: number;
+    refundCents: number;
+    netCents: number;
+  }>();
+
+  for (const cat of userCategories) {
+    categoryMap.set(cat._id.toString(), {
+      categoryDoc: cat,
+      count: 0,
+      grossCents: 0,
+      refundCents: 0,
+      netCents: 0,
+    });
+  }
+
+  // Fallback map by normalized name
+  const nameToIdMap = new Map<string, string>();
+  for (const cat of userCategories) {
+    nameToIdMap.set(cat.name.trim().toLowerCase(), cat._id.toString());
+  }
+
+  let uncategorizedCount = 0;
+  let uncategorizedGrossCents = 0;
+  let uncategorizedRefundCents = 0;
+
+  if (type === 'expense') {
+    // 1. Find all completed expense transactions for this user
+    const expenseTxs = await Transaction.find({
+      userId,
+      type: TransactionType.EXPENSE,
+      status: TransactionStatus.COMPLETED,
+    });
+
+    // 2. Find all eligible linked refunds
+    const linkedRefunds = await Transaction.find({
+      userId,
+      type: TransactionType.INCOME,
+      category: 'Refunds received',
+      originalExpenseId: { $exists: true, $ne: null },
+      status: TransactionStatus.COMPLETED,
+    });
+
+    const refundByExpenseId = new Map<string, number>();
+    for (const r of linkedRefunds) {
+      if (r.originalExpenseId) {
+        const key = r.originalExpenseId.toString();
+        refundByExpenseId.set(key, (refundByExpenseId.get(key) || 0) + toCents(r.amount));
+      }
+    }
+
+    // 3. Aggregate each expense transaction into its category
+    for (const tx of expenseTxs) {
+      const amountCents = toCents(tx.amount);
+      const refCents = refundByExpenseId.get(tx._id.toString()) || 0;
+      const netCents = Math.max(0, amountCents - refCents);
+
+      // Determine matching category ID
+      let catId = tx.categoryId ? tx.categoryId.toString() : undefined;
+      if (!catId && tx.category) {
+        catId = nameToIdMap.get(tx.category.trim().toLowerCase());
+      }
+
+      if (catId && categoryMap.has(catId)) {
+        const entry = categoryMap.get(catId)!;
+        entry.count += 1;
+        entry.grossCents += amountCents;
+        entry.refundCents += refCents;
+        entry.netCents += netCents;
+      } else {
+        // Uncategorized
+        uncategorizedCount += 1;
+        uncategorizedGrossCents += amountCents;
+        uncategorizedRefundCents += refCents;
+      }
+    }
+
+    // Calculate total net expense across all categories
+    let grandTotalNetCents = 0;
+    let grandTotalGrossCents = 0;
+    let grandTotalRefundCents = 0;
+    let grandTotalCount = 0;
+
+    const cards: any[] = [];
+    for (const entry of categoryMap.values()) {
+      if (entry.count > 0) {
+        grandTotalNetCents += entry.netCents;
+        grandTotalGrossCents += entry.grossCents;
+        grandTotalRefundCents += entry.refundCents;
+        grandTotalCount += entry.count;
+      }
+    }
+
+    const uncategorizedNetCents = Math.max(0, uncategorizedGrossCents - uncategorizedRefundCents);
+    grandTotalNetCents += uncategorizedNetCents;
+    grandTotalGrossCents += uncategorizedGrossCents;
+    grandTotalRefundCents += uncategorizedRefundCents;
+    grandTotalCount += uncategorizedCount;
+
+    // Build category items with percentages
+    for (const entry of categoryMap.values()) {
+      if (entry.count > 0) {
+        const netAmount = fromCents(entry.netCents);
+        const grossAmount = fromCents(entry.grossCents);
+        const refundAmount = fromCents(entry.refundCents);
+        const percentage =
+          grandTotalNetCents > 0
+            ? Math.round((entry.netCents / grandTotalNetCents) * 1000) / 10
+            : 0;
+
+        cards.push({
+          id: entry.categoryDoc._id.toString(),
+          name: entry.categoryDoc.name,
+          icon: entry.categoryDoc.icon,
+          color: entry.categoryDoc.color,
+          type: 'expense',
+          isEnabled: entry.categoryDoc.isEnabled !== false,
+          isProtected: Boolean(entry.categoryDoc.isProtected),
+          totalAmount: netAmount,
+          grossAmount,
+          refundAmount,
+          transactionCount: entry.count,
+          percentage,
+        });
+      }
+    }
+
+    // Default sorting: highest net spending first
+    cards.sort((a, b) => b.totalAmount - a.totalAmount);
+
+    let uncategorizedData = null;
+    if (uncategorizedCount > 0) {
+      const netAmount = fromCents(uncategorizedNetCents);
+      const grossAmount = fromCents(uncategorizedGrossCents);
+      const refundAmount = fromCents(uncategorizedRefundCents);
+      const percentage =
+        grandTotalNetCents > 0
+          ? Math.round((uncategorizedNetCents / grandTotalNetCents) * 1000) / 10
+          : 0;
+
+      uncategorizedData = {
+        id: 'uncategorized',
+        name: 'Uncategorized',
+        icon: 'HelpCircle',
+        color: '#64748b',
+        type: 'expense',
+        totalAmount: netAmount,
+        grossAmount,
+        refundAmount,
+        transactionCount: uncategorizedCount,
+        percentage,
+      };
+    }
+
+    sendSuccess(res, {
+      type: 'expense',
+      categories: cards,
+      uncategorized: uncategorizedData,
+      totalAmount: fromCents(grandTotalNetCents),
+      totalGrossAmount: fromCents(grandTotalGrossCents),
+      totalRefundAmount: fromCents(grandTotalRefundCents),
+      totalTransactions: grandTotalCount,
+    });
+  } else {
+    // Income type
+    // 1. Find all completed income transactions (strictly exclude 'Refunds received')
+    const incomeTxs = await Transaction.find({
+      userId,
+      type: TransactionType.INCOME,
+      category: { $ne: 'Refunds received' },
+      status: TransactionStatus.COMPLETED,
+    });
+
+    for (const tx of incomeTxs) {
+      const amountCents = toCents(tx.amount);
+
+      let catId = tx.categoryId ? tx.categoryId.toString() : undefined;
+      if (!catId && tx.category) {
+        catId = nameToIdMap.get(tx.category.trim().toLowerCase());
+      }
+
+      if (catId && categoryMap.has(catId)) {
+        const entry = categoryMap.get(catId)!;
+        entry.count += 1;
+        entry.netCents += amountCents;
+      } else {
+        uncategorizedCount += 1;
+        uncategorizedGrossCents += amountCents;
+      }
+    }
+
+    let grandTotalCents = 0;
+    let grandTotalCount = 0;
+
+    const cards: any[] = [];
+    for (const entry of categoryMap.values()) {
+      if (entry.count > 0) {
+        grandTotalCents += entry.netCents;
+        grandTotalCount += entry.count;
+      }
+    }
+    grandTotalCents += uncategorizedGrossCents;
+    grandTotalCount += uncategorizedCount;
+
+    for (const entry of categoryMap.values()) {
+      if (entry.count > 0) {
+        const totalAmount = fromCents(entry.netCents);
+        const percentage =
+          grandTotalCents > 0
+            ? Math.round((entry.netCents / grandTotalCents) * 1000) / 10
+            : 0;
+
+        cards.push({
+          id: entry.categoryDoc._id.toString(),
+          name: entry.categoryDoc.name,
+          icon: entry.categoryDoc.icon,
+          color: entry.categoryDoc.color,
+          type: 'income',
+          isEnabled: entry.categoryDoc.isEnabled !== false,
+          isProtected: Boolean(entry.categoryDoc.isProtected),
+          totalAmount,
+          transactionCount: entry.count,
+          percentage,
+        });
+      }
+    }
+
+    // Default sort: highest received amount first
+    cards.sort((a, b) => b.totalAmount - a.totalAmount);
+
+    let uncategorizedData = null;
+    if (uncategorizedCount > 0) {
+      const totalAmount = fromCents(uncategorizedGrossCents);
+      const percentage =
+        grandTotalCents > 0
+          ? Math.round((uncategorizedGrossCents / grandTotalCents) * 1000) / 10
+          : 0;
+
+      uncategorizedData = {
+        id: 'uncategorized',
+        name: 'Uncategorized',
+        icon: 'HelpCircle',
+        color: '#64748b',
+        type: 'income',
+        totalAmount,
+        transactionCount: uncategorizedCount,
+        percentage,
+      };
+    }
+
+    sendSuccess(res, {
+      type: 'income',
+      categories: cards,
+      uncategorized: uncategorizedData,
+      totalAmount: fromCents(grandTotalCents),
+      totalTransactions: grandTotalCount,
+    });
+  }
+};
+
+/**
+ * GET /api/v1/categories/:id/details
+ * Retrieve category header statistics and metadata.
+ */
+export const getCategoryDetails = async (req: Request, res: Response): Promise<void> => {
+  const userId = new mongoose.Types.ObjectId(req.user!._id);
+  const { id } = req.params;
+  const typeParam = typeof req.query.type === 'string' ? req.query.type.toLowerCase() : undefined;
+
+  if (id === 'uncategorized') {
+    const type = typeParam === 'income' ? 'income' : 'expense';
+
+    const filter: Record<string, any> = {
+      userId,
+      type: type === 'income' ? TransactionType.INCOME : TransactionType.EXPENSE,
+      status: TransactionStatus.COMPLETED,
+      $or: [
+        { category: 'Uncategorized' },
+        { category: null },
+        { category: '' },
+        { categoryId: null },
+      ],
+    };
+
+    if (type === 'income') {
+      filter.category = { $ne: 'Refunds received', $in: ['Uncategorized', null, ''] };
+    }
+
+    const txs = await Transaction.find(filter);
+    let totalCents = 0;
+    let grossCents = 0;
+    let refundCents = 0;
+
+    if (type === 'expense') {
+      const linkedRefunds = await Transaction.find({
+        userId,
+        type: TransactionType.INCOME,
+        category: 'Refunds received',
+        originalExpenseId: { $in: txs.map((t) => t._id) },
+        status: TransactionStatus.COMPLETED,
+      });
+
+      const refundMap = new Map<string, number>();
+      for (const r of linkedRefunds) {
+        if (r.originalExpenseId) {
+          const k = r.originalExpenseId.toString();
+          refundMap.set(k, (refundMap.get(k) || 0) + toCents(r.amount));
+        }
+      }
+
+      for (const t of txs) {
+        const amt = toCents(t.amount);
+        const ref = refundMap.get(t._id.toString()) || 0;
+        grossCents += amt;
+        refundCents += ref;
+        totalCents += Math.max(0, amt - ref);
+      }
+    } else {
+      for (const t of txs) {
+        totalCents += toCents(t.amount);
+      }
+    }
+
+    sendSuccess(res, {
+      category: {
+        id: 'uncategorized',
+        name: 'Uncategorized',
+        type,
+        icon: 'HelpCircle',
+        color: '#64748b',
+        isCustom: false,
+        isEnabled: true,
+        isProtected: true,
+      },
+      stats: {
+        totalAmount: fromCents(totalCents),
+        grossAmount: fromCents(grossCents),
+        refundAmount: fromCents(refundCents),
+        transactionCount: txs.length,
+      },
+    });
+    return;
+  }
+
+  if (!mongoose.Types.ObjectId.isValid(id)) {
+    sendError(res, 'Invalid category ID', 400, 'INVALID_ID');
+    return;
+  }
+
+  const category = await Category.findOne({ _id: id, userId });
+  if (!category) {
+    sendError(res, 'Category not found', 404, 'CATEGORY_NOT_FOUND');
+    return;
+  }
+
+  const txFilter: Record<string, any> = {
+    userId,
+    type: category.type === 'income' ? TransactionType.INCOME : TransactionType.EXPENSE,
+    status: TransactionStatus.COMPLETED,
+    $or: [{ categoryId: category._id }, { category: category.name }],
+  };
+
+  const txs = await Transaction.find(txFilter);
+  let totalCents = 0;
+  let grossCents = 0;
+  let refundCents = 0;
+
+  if (category.type === 'expense') {
+    const linkedRefunds = await Transaction.find({
+      userId,
+      type: TransactionType.INCOME,
+      category: 'Refunds received',
+      originalExpenseId: { $in: txs.map((t) => t._id) },
+      status: TransactionStatus.COMPLETED,
+    });
+
+    const refundMap = new Map<string, number>();
+    for (const r of linkedRefunds) {
+      if (r.originalExpenseId) {
+        const k = r.originalExpenseId.toString();
+        refundMap.set(k, (refundMap.get(k) || 0) + toCents(r.amount));
+      }
+    }
+
+    for (const t of txs) {
+      const amt = toCents(t.amount);
+      const ref = refundMap.get(t._id.toString()) || 0;
+      grossCents += amt;
+      refundCents += ref;
+      totalCents += Math.max(0, amt - ref);
+    }
+  } else {
+    for (const t of txs) {
+      totalCents += toCents(t.amount);
+    }
+  }
+
+  sendSuccess(res, {
+    category: category.toJSON(),
+    stats: {
+      totalAmount: fromCents(totalCents),
+      grossAmount: fromCents(grossCents),
+      refundAmount: fromCents(refundCents),
+      transactionCount: txs.length,
+    },
+  });
+};
+
+/**
+ * GET /api/v1/categories/:id/transactions
+ * Retrieve all transactions belonging to a category (all-time, newest first, paginated).
+ */
+export const getCategoryTransactions = async (req: Request, res: Response): Promise<void> => {
+  const userId = new mongoose.Types.ObjectId(req.user!._id);
+  const { id } = req.params;
+  const page = Math.max(1, parseInt(req.query.page as string, 10) || 1);
+  const limit = Math.min(100, Math.max(1, parseInt(req.query.limit as string, 10) || 20));
+  const skip = (page - 1) * limit;
+
+  let txFilter: Record<string, any>;
+  let categoryType = 'expense';
+
+  if (id === 'uncategorized') {
+    const typeParam = typeof req.query.type === 'string' ? req.query.type.toLowerCase() : 'expense';
+    categoryType = typeParam === 'income' ? 'income' : 'expense';
+
+    txFilter = {
+      userId,
+      type: categoryType === 'income' ? TransactionType.INCOME : TransactionType.EXPENSE,
+      status: TransactionStatus.COMPLETED,
+      $or: [
+        { category: 'Uncategorized' },
+        { category: null },
+        { category: '' },
+        { categoryId: null },
+      ],
+    };
+  } else {
+    if (!mongoose.Types.ObjectId.isValid(id)) {
+      sendError(res, 'Invalid category ID', 400, 'INVALID_ID');
+      return;
+    }
+
+    const category = await Category.findOne({ _id: id, userId });
+    if (!category) {
+      sendError(res, 'Category not found', 404, 'CATEGORY_NOT_FOUND');
+      return;
+    }
+
+    categoryType = category.type;
+    txFilter = {
+      userId,
+      type: category.type === 'income' ? TransactionType.INCOME : TransactionType.EXPENSE,
+      status: TransactionStatus.COMPLETED,
+      $or: [{ categoryId: category._id }, { category: category.name }],
+    };
+  }
+
+  const [total, transactions] = await Promise.all([
+    Transaction.countDocuments(txFilter),
+    Transaction.find(txFilter)
+      .populate('accountId', 'accountName bankName')
+      .populate('creditCardId', 'cardName bankName last4Digits')
+      .sort({ date: -1, createdAt: -1 })
+      .skip(skip)
+      .limit(limit),
+  ]);
+
+  // For expense transactions, fetch any linked refunds to calculate net amounts and indicators
+  let txList: any[] = transactions.map((t) => t.toJSON());
+
+  if (categoryType === 'expense' && txList.length > 0) {
+    const txIds = txList.map((t) => t.id);
+    const linkedRefunds = await Transaction.find({
+      userId,
+      type: TransactionType.INCOME,
+      category: 'Refunds received',
+      originalExpenseId: { $in: txIds },
+      status: TransactionStatus.COMPLETED,
+    });
+
+    const refundByExpense = new Map<string, number>();
+    for (const r of linkedRefunds) {
+      if (r.originalExpenseId) {
+        const k = r.originalExpenseId.toString();
+        refundByExpense.set(k, (refundByExpense.get(k) || 0) + r.amount);
+      }
+    }
+
+    txList = txList.map((t) => {
+      const refAmt = refundByExpense.get(t.id) || 0;
+      return {
+        ...t,
+        refundAmount: refAmt,
+        netExpense: Math.max(0, safeSubtract(t.amount, refAmt)),
+        hasLinkedRefund: refAmt > 0,
+      };
+    });
+  }
+
+  sendSuccess(res, {
+    transactions: txList,
+    pagination: {
+      total,
+      page,
+      limit,
+      totalPages: Math.ceil(total / limit),
+      hasMore: page * limit < total,
+    },
+  });
 };
