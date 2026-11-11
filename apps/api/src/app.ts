@@ -22,6 +22,7 @@ import { lendingBorrowingRouter } from './routes/lending-borrowing';
 import settingsRouter from './routes/settings';
 import investmentRouter from './routes/investment';
 import { passThroughRouter } from './routes/pass-through';
+import { todoRouter } from './routes/todo';
 import { apiRateLimiter } from './middleware/rate-limiter';
 import { dbConnectionMiddleware } from './middleware/db-connection';
 import { performanceMonitor } from './middleware/performance';
@@ -96,6 +97,7 @@ export const createApp = (): Express => {
   app.use('/api/v1/settings', settingsRouter);
   app.use('/api/v1/investments', investmentRouter);
   app.use('/api/v1/pass-through', passThroughRouter);
+  app.use('/api/v1/todo', todoRouter);
 
 
   // 404 Handler

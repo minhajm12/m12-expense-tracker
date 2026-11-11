@@ -743,6 +743,62 @@ export const recordPassThroughSendSchema = z.object({
   notes: z.string().max(1000).optional(),
 });
 
+// ==========================================
+// To-Do Module Schemas
+// ==========================================
+
+export const createTodoListSchema = z.object({
+  name: z.string().min(1, 'List name is required').max(60, 'List name cannot exceed 60 characters').trim(),
+  description: z.string().max(300, 'Description cannot exceed 300 characters').optional().nullable(),
+  icon: z.string().max(50).optional().nullable(),
+  color: z.string().max(30).optional().nullable(),
+  listType: z.enum(['standard', 'checklist']).optional().default('standard'),
+});
+
+export const updateTodoListSchema = z.object({
+  name: z.string().min(1, 'List name is required').max(60).trim().optional(),
+  description: z.string().max(300).optional().nullable(),
+  icon: z.string().max(50).optional().nullable(),
+  color: z.string().max(30).optional().nullable(),
+  listType: z.enum(['standard', 'checklist']).optional(),
+  position: z.number().optional(),
+});
+
+export const createTodoTaskSchema = z.object({
+  listId: z.string().min(1, 'List ID is required'),
+  title: z.string().min(1, 'Task title is required').max(200, 'Title cannot exceed 200 characters').trim(),
+  description: z.string().max(1000, 'Notes cannot exceed 1000 characters').optional().nullable(),
+  priority: z.enum(['none', 'low', 'medium', 'high']).optional().default('none'),
+  dueDate: flexibleDateSchema.optional().nullable(),
+  taskType: z.enum(['one_time', 'recurring']).optional().default('one_time'),
+  recurrence: z.enum(['none', 'daily', 'weekly']).optional().default('none'),
+  recurrenceDays: z.array(z.number().min(0).max(6)).optional().default([]),
+});
+
+export const updateTodoTaskSchema = z.object({
+  listId: z.string().min(1).optional(),
+  title: z.string().min(1, 'Task title is required').max(200).trim().optional(),
+  description: z.string().max(1000).optional().nullable(),
+  priority: z.enum(['none', 'low', 'medium', 'high']).optional(),
+  dueDate: flexibleDateSchema.optional().nullable(),
+  taskType: z.enum(['one_time', 'recurring']).optional(),
+  recurrence: z.enum(['none', 'daily', 'weekly']).optional(),
+  recurrenceDays: z.array(z.number().min(0).max(6)).optional(),
+  isActive: z.boolean().optional(),
+  isCompleted: z.boolean().optional(),
+  position: z.number().optional(),
+});
+
+export const toggleTodoTaskSchema = z.object({
+  completed: z.boolean().optional(),
+  scheduledDate: z.string().regex(/^\d{4}-\d{2}-\d{2}$/, 'Scheduled date must be YYYY-MM-DD').optional(),
+});
+
+export const reorderTodoTasksSchema = z.object({
+  orderedTaskIds: z.array(z.string().min(1)),
+});
+
+
 
 
 

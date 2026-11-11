@@ -142,6 +142,9 @@ export function invalidateCache(topics: DataSyncTopic[] = ['all']): void {
         url.includes('/api/v1/lending-borrowing') ||
         url.includes('/api/v1/analytics/dashboard');
     }
+    if (topicSet.has('todo')) {
+      urlMatches = urlMatches || url.includes('/api/v1/todo');
+    }
 
     if (hasMatchingTopic || urlMatches) {
       cacheStore.delete(url);
@@ -199,6 +202,9 @@ export async function cachedFetch<T = any>(
       }
       const json = await res.json();
       const resultData = json.data !== undefined ? json.data : json;
+      if (json.pagination !== undefined && typeof resultData === 'object' && resultData !== null) {
+        (resultData as any).pagination = json.pagination;
+      }
 
       // Update cache
       cacheStore.set(url, {

@@ -10,6 +10,7 @@ import { Logo } from '@/components/ui/logo';
 import { Sidebar } from './sidebar';
 import { Header } from './header';
 import { ModuleGuard } from './module-guard';
+import { LogoutConfirmationProvider } from './logout-dialog';
 import { useAuth } from '@/lib/auth-context';
 
 interface AppLayoutProps {
@@ -177,44 +178,46 @@ export function AppLayout({ children }: AppLayoutProps) {
 
   // Authenticated App Shell
   return (
-    <div className="flex min-h-screen bg-background">
-      {/* Desktop Sidebar */}
-      <div className="hidden lg:block">
-        <Sidebar className="fixed inset-y-0 left-0 z-40" />
-      </div>
-
-      {/* Mobile & Tablet Drawer Overlay (available below lg: breakpoint) */}
-      {mobileMenuOpen && (
-        <div
-          className="fixed inset-0 z-50 bg-black/60 backdrop-blur-sm lg:hidden animate-in fade-in-50"
-          onClick={() => setMobileMenuOpen(false)}
-        >
-          <div
-            className="fixed inset-y-0 left-0 w-72 bg-card p-0 shadow-2xl animate-in slide-in-from-left duration-200"
-            onClick={(e) => e.stopPropagation()}
-          >
-            <div className="absolute right-3 top-3">
-              <Button
-                variant="ghost"
-                size="icon"
-                onClick={() => setMobileMenuOpen(false)}
-                aria-label="Close menu"
-              >
-                <X className="h-5 w-5" />
-              </Button>
-            </div>
-            <Sidebar onNavigate={() => setMobileMenuOpen(false)} className="w-full border-0" />
-          </div>
+    <LogoutConfirmationProvider>
+      <div className="flex min-h-screen bg-background">
+        {/* Desktop Sidebar */}
+        <div className="hidden lg:block">
+          <Sidebar className="fixed inset-y-0 left-0 z-40" />
         </div>
-      )}
 
-      {/* Main Content Area */}
-      <div className="flex flex-1 flex-col lg:pl-64">
-        <Header onMobileMenuToggle={() => setMobileMenuOpen(true)} />
-        <main className="flex-1 p-4 md:p-8 max-w-[1600px] w-full mx-auto">
-          <ModuleGuard>{children}</ModuleGuard>
-        </main>
+        {/* Mobile & Tablet Drawer Overlay (available below lg: breakpoint) */}
+        {mobileMenuOpen && (
+          <div
+            className="fixed inset-0 z-50 bg-black/60 backdrop-blur-sm lg:hidden animate-in fade-in-50"
+            onClick={() => setMobileMenuOpen(false)}
+          >
+            <div
+              className="fixed inset-y-0 left-0 w-72 bg-card p-0 shadow-2xl animate-in slide-in-from-left duration-200"
+              onClick={(e) => e.stopPropagation()}
+            >
+              <div className="absolute right-3 top-3">
+                <Button
+                  variant="ghost"
+                  size="icon"
+                  onClick={() => setMobileMenuOpen(false)}
+                  aria-label="Close menu"
+                >
+                  <X className="h-5 w-5" />
+                </Button>
+              </div>
+              <Sidebar onNavigate={() => setMobileMenuOpen(false)} className="w-full border-0" />
+            </div>
+          </div>
+        )}
+
+        {/* Main Content Area */}
+        <div className="flex flex-1 flex-col lg:pl-64">
+          <Header onMobileMenuToggle={() => setMobileMenuOpen(true)} />
+          <main className="flex-1 p-4 md:p-8 max-w-[1600px] w-full mx-auto">
+            <ModuleGuard>{children}</ModuleGuard>
+          </main>
+        </div>
       </div>
-    </div>
+    </LogoutConfirmationProvider>
   );
 }

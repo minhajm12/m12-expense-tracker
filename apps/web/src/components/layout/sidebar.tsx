@@ -27,20 +27,12 @@ import {
   Sliders,
   RotateCcw,
   LogOut,
+  ListChecks,
 } from 'lucide-react';
 import { cn } from '@/lib/utils';
 import { Logo } from '@/components/ui/logo';
 import { useAuth } from '@/lib/auth-context';
-import {
-  AlertDialog,
-  AlertDialogAction,
-  AlertDialogCancel,
-  AlertDialogContent,
-  AlertDialogDescription,
-  AlertDialogFooter,
-  AlertDialogHeader,
-  AlertDialogTitle,
-} from '@/components/ui/alert-dialog';
+import { useLogoutConfirmation } from './logout-dialog';
 
 interface SidebarProps {
   className?: string;
@@ -50,11 +42,9 @@ interface SidebarProps {
 export function Sidebar({ className, onNavigate }: SidebarProps) {
   const pathname = usePathname();
   const router = useRouter();
-  const { user, isAdmin, logout } = useAuth();
+  const { user, isAdmin } = useAuth();
+  const { openLogoutConfirm } = useLogoutConfirmation();
   const shouldReduceMotion = useReducedMotion();
-
-  const [logoutDialogOpen, setLogoutDialogOpen] = useState(false);
-  const [isLoggingOut, setIsLoggingOut] = useState(false);
 
   const expenseTrackerEnabled = user?.modulePreferences?.expenseTracker !== false;
   const emiEnabled = user?.modulePreferences?.emi !== false;
@@ -119,27 +109,13 @@ export function Sidebar({ className, onNavigate }: SidebarProps) {
     ...(budgetEnabled ? [{ name: 'Budgets', href: '/budgets', icon: PieChart }] : []),
     ...(recurringEnabled ? [{ name: 'Recurring', href: '/recurring', icon: Repeat }] : []),
     { name: 'Reports', href: '/reports', icon: FileText },
+    { name: 'To-Do', href: '/todo', icon: ListChecks },
   ];
 
   const settingsChildren = [
     { name: 'Application Settings', href: '/settings/application', icon: Sliders },
     { name: 'Reset & Delete', href: '/settings/reset-delete', icon: RotateCcw },
   ];
-
-  const handleLogoutConfirm = async (e: React.MouseEvent) => {
-    e.preventDefault();
-    try {
-      setIsLoggingOut(true);
-      await logout();
-      setLogoutDialogOpen(false);
-      if (onNavigate) onNavigate();
-      router.push('/login');
-    } catch (error) {
-      console.error('Logout error:', error);
-    } finally {
-      setIsLoggingOut(false);
-    }
-  };
 
   return (
     <>
@@ -302,9 +278,12 @@ export function Sidebar({ className, onNavigate }: SidebarProps) {
             </div>
           )}
 
-          {/* Secondary Links: Lending, EMI, Chit Fund, Investments, Credit Cards, Budgets, Recurring, Reports */}
+          {/* Secondary Links: Lending, EMI, Chit Fund, Investments, Credit Cards, Budgets, Recurring, Reports, To-Do */}
           {secondaryNavigation.map((item) => {
-            const isActive = pathname === item.href;
+            const isActive =
+              item.href === '/todo'
+                ? pathname === '/todo' || pathname.startsWith('/todo/')
+                : pathname === item.href;
             const Icon = item.icon;
 
             return (
@@ -476,7 +455,7 @@ export function Sidebar({ className, onNavigate }: SidebarProps) {
           {/* Logout Action Button below Admin */}
           <button
             type="button"
-            onClick={() => setLogoutDialogOpen(true)}
+            onClick={openLogoutConfirm}
             className="w-full group mt-2 flex items-center justify-between rounded-lg px-3 py-2.5 text-sm font-medium text-rose-400 hover:bg-rose-500/10 hover:text-rose-300 transition-all duration-150 border border-transparent hover:border-rose-500/20"
           >
             <div className="flex items-center gap-3">
@@ -496,28 +475,6 @@ export function Sidebar({ className, onNavigate }: SidebarProps) {
           </div>
         </div>
       </aside>
-
-      {/* Logout Confirmation AlertDialog */}
-      <AlertDialog open={logoutDialogOpen} onOpenChange={setLogoutDialogOpen}>
-        <AlertDialogContent>
-          <AlertDialogHeader>
-            <AlertDialogTitle>Confirm Logout</AlertDialogTitle>
-            <AlertDialogDescription>
-              Are you sure you want to log out of your M12 Expense Tracker account? You will need to sign in again to access your financial data.
-            </AlertDialogDescription>
-          </AlertDialogHeader>
-          <AlertDialogFooter>
-            <AlertDialogCancel disabled={isLoggingOut}>Cancel</AlertDialogCancel>
-            <AlertDialogAction
-              disabled={isLoggingOut}
-              onClick={handleLogoutConfirm}
-              className="bg-destructive text-destructive-foreground hover:bg-destructive/90"
-            >
-              {isLoggingOut ? 'Logging out...' : 'Logout'}
-            </AlertDialogAction>
-          </AlertDialogFooter>
-        </AlertDialogContent>
-      </AlertDialog>
     </>
   );
 }

@@ -1191,5 +1191,73 @@ export interface PassThroughOverview {
   completedCount: number;
 }
 
+// ==========================================
+// To-Do Module Types
+// ==========================================
+
+export type TodoListType = 'standard' | 'checklist';
+export type TodoTaskType = 'one_time' | 'recurring';
+export type TodoTaskPriority = 'none' | 'low' | 'medium' | 'high';
+export type TodoTaskRecurrence = 'none' | 'daily' | 'weekly';
+
+export interface TodoList {
+  id: string;
+  userId: string;
+  name: string;
+  description?: string;
+  icon?: string;
+  color?: string;
+  listType: TodoListType;
+  position: number;
+  totalTaskCount?: number;
+  completedTaskCount?: number;
+  pendingTaskCount?: number;
+  completionPercentage?: number;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface TodoTask {
+  id: string;
+  userId: string;
+  listId: string;
+  listName?: string;
+  listIcon?: string;
+  listColor?: string;
+  listType?: TodoListType;
+  title: string;
+  description?: string;
+  priority: TodoTaskPriority;
+  dueDate?: string | null;
+  taskType: TodoTaskType;
+  recurrence: TodoTaskRecurrence;
+  recurrenceDays?: number[]; // [0=Sun, 1=Mon, ..., 6=Sat]
+  isActive: boolean;
+  isCompleted: boolean;
+  completedAt?: string | null;
+  scheduledDate?: string; // YYYY-MM-DD
+  position: number;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface TodoTaskCompletion {
+  id: string;
+  userId: string;
+  taskId: string;
+  scheduledDate: string; // YYYY-MM-DD
+  completedAt: string;
+  createdAt: string;
+}
+
+export interface TodoSummary {
+  pendingTodayCount: number;
+  completedTodayCount: number;
+  overdueCount: number;
+  totalListsCount: number;
+  previewTodayTasks: TodoTask[];
+}
+
+
 
 

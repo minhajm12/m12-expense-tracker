@@ -7,6 +7,7 @@ import { Sun, Moon, Menu, Activity, LogOut, UserCircle2 } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Badge } from '@/components/ui/badge';
 import { useAuth } from '@/lib/auth-context';
+import { useLogoutConfirmation } from './logout-dialog';
 
 interface HeaderProps {
   onMobileMenuToggle?: () => void;
@@ -14,7 +15,8 @@ interface HeaderProps {
 
 export function Header({ onMobileMenuToggle }: HeaderProps) {
   const { theme, setTheme } = useTheme();
-  const { user, isAuthenticated, logout } = useAuth();
+  const { user, isAuthenticated } = useAuth();
+  const { openLogoutConfirm } = useLogoutConfirmation();
   const [mounted, setMounted] = useState(false);
   const [apiOnline, setApiOnline] = useState<boolean | null>(null);
 
@@ -122,9 +124,10 @@ export function Header({ onMobileMenuToggle }: HeaderProps) {
             <Button
               variant="ghost"
               size="icon"
-              onClick={logout}
-              title="Sign Out"
-              className="text-muted-foreground hover:text-destructive"
+              onClick={openLogoutConfirm}
+              title="Log out"
+              aria-label="Log out"
+              className="text-muted-foreground hover:text-destructive transition-colors"
             >
               <LogOut className="h-4 w-4" />
             </Button>
