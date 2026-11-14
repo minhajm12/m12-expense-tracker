@@ -49,7 +49,7 @@ import {
   DEFAULT_INVESTMENT_CATEGORIES,
   formatCurrency,
 } from '@finora/shared';
-import { emitDataChange } from '@/lib/data-sync';
+import { emitDataChange, useDataSync } from '@/lib/data-sync';
 import { DatePicker } from '@/components/ui/date-picker';
 import { MonthYearPicker } from '@/components/ui/month-year-picker';
 import { MonthYearRangePicker, MonthYearRange } from '@/components/ui/month-year-range-picker';
@@ -178,6 +178,8 @@ export default function InvestmentsPage() {
     fetchDashboardData();
     fetchFundingSources();
   }, []);
+
+  useDataSync(fetchDashboardData, ['investments', 'all']);
 
   // Filtered investments list
   const filteredInvestments = useMemo(() => {
@@ -791,7 +793,7 @@ export default function InvestmentsPage() {
                         Total Contributed
                       </div>
                       <div className="text-base font-bold text-foreground">
-                        {formatCurrency(inv.totalHistoricalContributed || 0)}
+                        {formatCurrency(inv.totalContributionsInvested ?? inv.totalInvested ?? inv.totalHistoricalContributed ?? 0)}
                       </div>
                       {inv.remainingScheduledAmount !== undefined && inv.remainingScheduledAmount > 0 && (
                         <div className="text-[10px] text-muted-foreground">

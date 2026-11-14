@@ -57,6 +57,7 @@ export interface ModulePreferences {
   creditCards: boolean;
   chitFund: boolean;
   investment: boolean;
+  groceryList: boolean;
 }
 
 export const DEFAULT_MODULE_PREFERENCES: ModulePreferences = {
@@ -68,6 +69,7 @@ export const DEFAULT_MODULE_PREFERENCES: ModulePreferences = {
   creditCards: true,
   chitFund: true,
   investment: true,
+  groceryList: true,
 };
 
 export interface UserProfile {
@@ -121,6 +123,7 @@ export interface CreditCard {
   creditLimit: number;
   billingCycleClosingDay: number;
   paymentDueDay: number;
+  gracePeriodDays?: number;
   openingOutstanding: number;
   openingOutstandingDate: string;
   currentOutstanding: number;
@@ -996,6 +999,9 @@ export interface MonthlyExpenseCategoryBreakdown {
   netAmount?: number;
   transactionCount: number;
   percentage: number;
+  isConfigured?: boolean;
+  icon?: string;
+  color?: string;
   transactions?: MonthlyExpenseTransaction[];
 }
 
@@ -1007,6 +1013,20 @@ export interface MonthlyExpensesReportData {
   linkedRefunds?: number;
   unlinkedRefunds?: number;
   netExpenses?: number;
+  totalActualExpense?: number;
+  configuredCategories?: string[];
+  actualExpenseCategories?: Array<{
+    category: string;
+    amount: number;
+    grossAmount?: number;
+    refundAmount?: number;
+    netAmount?: number;
+    transactionCount: number;
+    percentage?: number;
+    isConfigured: boolean;
+    icon?: string;
+    color?: string;
+  }>;
   transactionCount: number;
   highestCategory: {
     name: string;
@@ -1257,6 +1277,36 @@ export interface TodoSummary {
   totalListsCount: number;
   previewTodayTasks: TodoTask[];
 }
+
+// ==========================================
+// GROCERY LIST TYPES
+// ==========================================
+
+export interface GroceryItem {
+  id: string;
+  name: string;
+  quantity?: string;
+  isPurchased: boolean;
+  purchasedAt?: string | null;
+  createdAt?: string;
+  updatedAt?: string;
+}
+
+export interface GroceryListResponse {
+  list: {
+    id: string;
+    name: string;
+    listType: string;
+    totalCount: number;
+    pendingCount: number;
+    purchasedCount: number;
+  };
+  items: GroceryItem[];
+  totalCount: number;
+  pendingCount: number;
+  purchasedCount: number;
+}
+
 
 
 

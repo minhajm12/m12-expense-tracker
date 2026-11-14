@@ -138,6 +138,13 @@ export const createCreditCardSchema = z.object({
     .min(1, 'Due day must be between 1 and 31')
     .max(31, 'Due day must be between 1 and 31')
     .optional(),
+  gracePeriodDays: z
+    .number()
+    .int('Grace period must be a whole number of days')
+    .min(1, 'Grace period must be at least 1 day')
+    .max(90, 'Grace period cannot exceed 90 days')
+    .default(15)
+    .optional(),
   openingOutstanding: z.number().min(0, 'Outstanding cannot be negative').default(0),
   openingOutstandingDate: z.string().datetime().or(z.string().regex(/^\d{4}-\d{2}-\d{2}/)).optional(),
   annualFee: z.number().min(0).default(0),
@@ -356,6 +363,7 @@ export const updateModulePreferencesSchema = z.object({
   creditCards: z.boolean().optional(),
   chitFund: z.boolean().optional(),
   investment: z.boolean().optional(),
+  groceryList: z.boolean().optional(),
 });
 
 // ==========================================

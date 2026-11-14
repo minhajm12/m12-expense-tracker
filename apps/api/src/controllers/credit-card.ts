@@ -26,6 +26,7 @@ import {
   computeCardOutstandingBreakdown,
   getCreditCardFullDetails,
   calculateDueDateFromClosingDate,
+  syncCardStatements,
 } from '../services/credit-card-cycle';
 
 export const listCreditCards = async (req: Request, res: Response): Promise<void> => {
@@ -118,6 +119,7 @@ export const createCreditCard = async (req: Request, res: Response): Promise<voi
     creditLimit: validated.creditLimit,
     billingCycleClosingDay: validated.billingCycleClosingDay,
     paymentDueDay: validated.paymentDueDay,
+    gracePeriodDays: validated.gracePeriodDays ?? 15,
     openingOutstanding: initialOutstanding,
     openingOutstandingDate: openDate,
     currentOutstanding: initialOutstanding,
@@ -178,6 +180,7 @@ export const updateCreditCard = async (req: Request, res: Response): Promise<voi
   if (validated.creditLimit !== undefined) card.creditLimit = validated.creditLimit;
   if (validated.billingCycleClosingDay !== undefined) card.billingCycleClosingDay = validated.billingCycleClosingDay;
   if (validated.paymentDueDay !== undefined) card.paymentDueDay = validated.paymentDueDay;
+  if (validated.gracePeriodDays !== undefined) card.gracePeriodDays = validated.gracePeriodDays;
   if (validated.annualFee !== undefined) card.annualFee = validated.annualFee;
   if (validated.rewardsNotes !== undefined) card.rewardsNotes = validated.rewardsNotes;
   if (validated.notes !== undefined) card.notes = validated.notes;
@@ -185,6 +188,7 @@ export const updateCreditCard = async (req: Request, res: Response): Promise<voi
 
   await card.save();
   await recalculateCreditCardOutstanding(card._id, userId);
+  await syncCardStatements(card, userId);
 
   const updatedCard = await CreditCard.findById(card._id);
   sendSuccess(res, updatedCard!.toJSON(), 'Credit card updated successfully');
@@ -318,8 +322,8 @@ export const generateStatement = async (req: Request, res: Response): Promise<vo
   periodStart.setMonth(periodStart.getMonth() - 1);
   periodStart.setDate(periodStart.getDate() + 1);
 
-  // Due date: automatically 15 calendar days after statement closing date
-  const dueDate = calculateDueDateFromClosingDate(closingDate);
+  // Due date: automatically calculated from statement closing date and configured grace period
+  const dueDate = calculateDueDateFromClosingDate(closingDate, card.gracePeriodDays ?? 15);
 
   // Fetch transactions in this period
   const txs = await Transaction.find({

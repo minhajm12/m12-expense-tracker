@@ -2,6 +2,20 @@
 const nextConfig = {
   reactStrictMode: true,
   transpilePackages: ['@finora/shared'],
+  async redirects() {
+    return [
+      {
+        source: '/todo',
+        destination: '/grocery-list',
+        permanent: false,
+      },
+      {
+        source: '/todo/:path*',
+        destination: '/grocery-list',
+        permanent: false,
+      },
+    ];
+  },
   async rewrites() {
     return [
       {

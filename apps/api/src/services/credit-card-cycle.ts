@@ -49,12 +49,13 @@ export function buildSafeDate(
 }
 
 /**
- * Calculates statement payment due date as exactly 15 calendar days after the statement closing date.
+ * Calculates statement payment due date as configured calendar days after the statement closing date.
  * Automatically handles 28-, 29-, 30-, 31-day months, leap years, and year-end boundaries.
  */
-export function calculateDueDateFromClosingDate(closingDate: Date): Date {
+export function calculateDueDateFromClosingDate(closingDate: Date, gracePeriodDays: number = 15): Date {
+  const days = typeof gracePeriodDays === 'number' && gracePeriodDays > 0 ? gracePeriodDays : 15;
   const dueDate = new Date(closingDate.getTime());
-  dueDate.setDate(dueDate.getDate() + 15);
+  dueDate.setDate(dueDate.getDate() + days);
   return dueDate;
 }
 
@@ -71,13 +72,14 @@ export interface CardCycleDates {
 
 /**
  * Calculates current ongoing cycle dates and latest closed cycle dates
- * for a credit card given its billingCycleClosingDay.
- * Due dates are automatically 15 calendar days after statement closing dates.
+ * for a credit card given its billingCycleClosingDay and gracePeriodDays.
+ * Due dates are calculated as configured calendar days after statement closing dates.
  */
 export function calculateCardCycleDates(
   closingDay: number,
   dueDay?: number,
-  referenceDate: Date = new Date()
+  referenceDate: Date = new Date(),
+  gracePeriodDays: number = 15
 ): CardCycleDates {
   const refYear = referenceDate.getFullYear();
   const refMonth = referenceDate.getMonth();
@@ -113,8 +115,8 @@ export function calculateCardCycleDates(
   const lastPeriodStart = new Date(priorClosingDate.getTime() + 1); // 00:00:00.000 of next day
   const lastPeriodEnd = lastClosingDate;
 
-  // Due date for the last statement: exactly 15 calendar days after lastClosingDate
-  const lastDueDate = calculateDueDateFromClosingDate(lastClosingDate);
+  // Due date for the last statement: configured calendar days after lastClosingDate
+  const lastDueDate = calculateDueDateFromClosingDate(lastClosingDate, gracePeriodDays);
 
   // Ongoing cycle:
   // Starts 1 millisecond after lastClosingDate
@@ -130,8 +132,8 @@ export function calculateCardCycleDates(
   const nextClosingDate = buildSafeDate(nextClosingYear, nextClosingMonth, closingDay, 23, 59, 59, 999);
   const ongoingPeriodEnd = nextClosingDate;
 
-  // Next due date: exactly 15 calendar days after nextClosingDate
-  const nextDueDate = calculateDueDateFromClosingDate(nextClosingDate);
+  // Next due date: configured calendar days after nextClosingDate
+  const nextDueDate = calculateDueDateFromClosingDate(nextClosingDate, gracePeriodDays);
 
   return {
     ongoingPeriodStart,
@@ -147,15 +149,16 @@ export function calculateCardCycleDates(
 
 /**
  * Computes consecutive non-overlapping cycle boundaries.
- * Payment due dates are automatically calculated as 15 calendar days after cycle closing date.
+ * Payment due dates are calculated as configured calendar days after cycle closing date.
  */
 export function getHistoricalCycleBoundaries(
   closingDay: number,
   dueDay?: number,
   count = 6,
-  referenceDate: Date = new Date()
+  referenceDate: Date = new Date(),
+  gracePeriodDays: number = 15
 ) {
-  const base = calculateCardCycleDates(closingDay, dueDay, referenceDate);
+  const base = calculateCardCycleDates(closingDay, dueDay, referenceDate, gracePeriodDays);
   const cycles: Array<{
     periodStart: Date;
     periodEnd: Date;
@@ -190,8 +193,8 @@ export function getHistoricalCycleBoundaries(
     const pStart = new Date(priorClosing.getTime() + 1);
     const pEnd = currentClosing;
 
-    // Due date: 15 calendar days after closing date
-    const dDate = calculateDueDateFromClosingDate(currentClosing);
+    // Due date: configured calendar days after closing date
+    const dDate = calculateDueDateFromClosingDate(currentClosing, gracePeriodDays);
 
     cycles.push({
       periodStart: pStart,
@@ -236,10 +239,12 @@ export async function computeCardOutstandingBreakdown(
   card: ICreditCard,
   userId: string | Types.ObjectId
 ): Promise<CardOutstandingBreakdown> {
+  const gracePeriodDays = (card as any).gracePeriodDays ?? 15;
   const dates = calculateCardCycleDates(
     card.billingCycleClosingDay,
     card.paymentDueDay,
-    new Date()
+    new Date(),
+    gracePeriodDays
   );
 
   // Fetch all transactions for this card with lean query and tight projection
@@ -403,11 +408,13 @@ export async function syncCardStatements(
   userId: string | Types.ObjectId,
   cyclesCount = 6
 ): Promise<ICreditCardStatement[]> {
+  const gracePeriodDays = (card as any).gracePeriodDays ?? 15;
   const boundaries = getHistoricalCycleBoundaries(
     card.billingCycleClosingDay,
     card.paymentDueDay,
     cyclesCount,
-    new Date()
+    new Date(),
+    gracePeriodDays
   );
 
   const closedBoundaries = boundaries.filter((b) => !b.isOngoing);
@@ -491,10 +498,7 @@ export async function syncCardStatements(
       statement.minimumAmountDue = minimumAmountDue;
       statement.periodStart = cycle.periodStart;
       statement.periodEnd = cycle.periodEnd;
-      // Preserve existing finalized dueDate if present
-      if (!statement.dueDate) {
-        statement.dueDate = cycle.dueDate;
-      }
+      statement.dueDate = cycle.dueDate;
       // Note: payments, amounts paid, remaining balance, and status are reconciled authoritatively in Phase 2
     }
 
@@ -614,11 +618,13 @@ export async function getCreditCardFullDetails(
   ]);
 
   // 3. Build billing-cycle grouping
+  const gracePeriodDays = (card as any).gracePeriodDays ?? 15;
   const boundaries = getHistoricalCycleBoundaries(
     card.billingCycleClosingDay,
     card.paymentDueDay,
     6,
-    new Date()
+    new Date(),
+    gracePeriodDays
   );
 
   const cycles: CreditCardCycleInfo[] = [];

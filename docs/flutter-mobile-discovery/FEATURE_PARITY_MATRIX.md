@@ -27,7 +27,9 @@ This document provides the definitive implementation status for every feature in
 | **Ledger** | Delete Transaction | Fully Implemented | `DELETE /api/v1/transactions/:id` | `Transaction` | Swipe-to-delete + Confirm | Ready for direct integration |
 | **Ledger** | Linked Expense Refund | Fully Implemented | `POST /api/v1/transactions/:id/link-refund`| `Transaction` | `RefundAttachmentSheet` | Ready for direct integration |
 | **Expenses** | Net Expense Analysis | Fully Implemented | `GET /api/v1/reports/expenses-summary` | `Transaction` | `ExpensesScreen` | Ready for direct integration |
+| **Expenses** | Active Category Tracking & Actual Expense | Fully Implemented | `GET/PUT /api/v1/reports/expense-categories` | `User`, `Category` | `ExpensesScreen` (Actual Expense Card) | Ready for direct integration |
 | **Income** | Income Breakdown | Fully Implemented | `GET /api/v1/reports/income-summary` | `Transaction` | `IncomeScreen` | Ready for direct integration |
+| **Investments** | Portfolio & Unified Contributed Calculation | Fully Implemented | `GET /api/v1/investments/dashboard` | `Investment`, `InvestmentContribution` | `InvestmentsScreen` | Ready for direct integration |
 | **Categories**| Category List & Toggles | Fully Implemented | `GET /api/v1/categories` | `Category` | `CategorySettingsScreen` | Ready for direct integration |
 | **Categories**| Category Wise Aggregates | Fully Implemented | `GET /api/v1/categories/analytics` | `Category`, `Transaction` | `CategoryWiseScreen` | Ready for direct integration |
 | **Categories**| Category Detail Drilldown | Fully Implemented | `GET /api/v1/categories/:id/details` | `Category`, `Transaction` | `CategoryDetailScreen` | Ready for direct integration |
@@ -53,10 +55,10 @@ This document provides the definitive implementation status for every feature in
 | **Recurring** | Automated Transaction Rules | Fully Implemented | `GET /api/v1/recurring` | `RecurringTransaction` | `RecurringScreen` | Ready for direct integration |
 | **Reports** | Monthly P&L Statement | Fully Implemented | `GET /api/v1/reports` | `Transaction` | `ReportsScreen` | Ready for direct integration |
 | **Reports** | CSV Export Download | Fully Implemented | `GET /api/v1/reports/export-csv` | `Transaction` | `ReportsScreen` | Native file share intent |
-| **To-Do** | Lists Grid (Standard & Grocery)| Fully Implemented | `GET /api/v1/todo/lists` | `TodoList` | `TodoListScreen` | Ready for direct integration |
-| **To-Do** | Task Execution & Checkbox | Fully Implemented | `PATCH /api/v1/todo/tasks/:id/toggle` | `TodoTask` | `TodoDetailScreen` | Ready for direct integration |
-| **To-Do** | Immediate State Synchronization | Fully Implemented | `POST /api/v1/todo/tasks` | `TodoTask` | `TodoDetailScreen` | Ready for direct integration |
-| **To-Do** | Smart Views (My Day, Upcoming) | Fully Implemented | `GET /api/v1/todo/my-day` | `TodoTask` | `MyDayScreen` / `Upcoming` | Ready for direct integration |
+| **Grocery List** | Persistent Shopping List | Fully Implemented | `GET /api/v1/todo/grocery` | `TodoList`, `TodoTask` | `GroceryListScreen` | Ready for direct integration |
+| **Grocery List** | Add Item (Name & Quantity) | Fully Implemented | `POST /api/v1/todo/grocery/items` | `TodoTask` | `GroceryListScreen` (Inline/Modal) | Ready for direct integration |
+| **Grocery List** | Purchased Toggle & Strikethrough | Fully Implemented | `PATCH /api/v1/todo/grocery/items/:id/toggle` | `TodoTask` | `GroceryListScreen` (Checkbox) | Ready for direct integration |
+| **Grocery List** | Clear All with Confirmation Dialog | Fully Implemented | `DELETE /api/v1/todo/grocery/clear` | `TodoTask` | `ClearAllConfirmDialog` | Ready for direct integration |
 | **Settings** | Application Module Toggles | Fully Implemented | `PATCH /api/v1/settings/modules` | `User` | `AppSettingsScreen` | Ready for direct integration |
 | **Settings** | Category Items Manager | Fully Implemented | `GET/PATCH/DELETE /api/v1/categories`| `Category` | `CategoryManagerSheet` | Ready for direct integration |
 | **Settings** | Feature-Aware Selective Reset | Fully Implemented | `POST /api/v1/settings/reset-...` | Multiple Models | `ResetDeleteScreen` | Ready for direct integration |

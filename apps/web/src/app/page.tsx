@@ -37,7 +37,6 @@ import { formatCurrency, TransactionType } from '@finora/shared';
 import { authFetch, getApiUrl } from '@/lib/api-client';
 import { getCachedData, cachedFetch } from '@/lib/api-cache';
 import { UpcomingMonthlyPayments } from '@/components/dashboard/upcoming-monthly-payments';
-import { TodoDashboardWidget } from '@/components/todo/todo-dashboard-widget';
 
 const RecordTransactionModal = dynamic(
   () => import('@/components/transactions/record-transaction-modal').then((m) => m.RecordTransactionModal),
@@ -729,9 +728,6 @@ export default function DashboardPage() {
           </CardContent>
         </Card>
       </div>
-
-      {/* Today's To-Do & Habits Widget */}
-      <TodoDashboardWidget />
 
       {/* Recent Transactions Table */}
       <Card>

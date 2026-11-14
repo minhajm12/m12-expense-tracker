@@ -23,6 +23,7 @@ import {
   getEndOfDay,
   getLocalDateParts,
   DEFAULT_INCOME_CATEGORIES,
+  DEFAULT_EXPENSE_CATEGORIES,
   InvestmentReportData,
   MonthlyExpensesReportData,
   MonthlyExpenseCategoryBreakdown,
@@ -896,7 +897,7 @@ export async function getMonthlyExpensesSummary(
   });
 
   // Query only genuine completed expense transactions (and refunds) for the month
-  const [transactions, bankAccounts, creditCards] = await Promise.all([
+  const [transactions, bankAccounts, creditCards, user, customCategories] = await Promise.all([
     Transaction.find({
       userId,
       status: TransactionStatus.COMPLETED,
@@ -907,7 +908,24 @@ export async function getMonthlyExpensesSummary(
       .lean(),
     BankAccount.find({ userId }).select('_id accountName').lean(),
     CreditCard.find({ userId }).select('_id cardNickname').lean(),
+    User.findById(userId).select('preferences.expenseCategories').lean(),
+    Category.find({ userId, type: 'expense', isActive: { $ne: false } }).lean(),
   ]);
+
+  const configuredCategories: string[] =
+    user?.preferences?.expenseCategories && Array.isArray(user.preferences.expenseCategories)
+      ? user.preferences.expenseCategories
+      : [];
+
+  const configuredSet = new Set(configuredCategories.map((c: string) => c.trim().toLowerCase()));
+
+  const catMetadataMap = new Map<string, { icon: string; color: string }>();
+  for (const def of DEFAULT_EXPENSE_CATEGORIES) {
+    catMetadataMap.set(def.name.toLowerCase(), { icon: def.icon, color: def.color });
+  }
+  for (const cust of customCategories) {
+    catMetadataMap.set(cust.name.toLowerCase(), { icon: cust.icon || 'Tag', color: cust.color || '#f97316' });
+  }
 
   const expenseIds = transactions
     .filter((tx: any) => tx.type === TransactionType.EXPENSE)
@@ -1047,17 +1065,65 @@ export async function getMonthlyExpensesSummary(
 
   // Build category breakdown
   const categoryBreakdown: MonthlyExpenseCategoryBreakdown[] = Array.from(categoryMap.entries())
-    .map(([category, data]) => ({
-      category,
-      amount: data.netTotal,
-      grossAmount: data.grossTotal,
-      refundAmount: data.refundTotal,
-      netAmount: data.netTotal,
-      transactionCount: data.count,
-      percentage: totalExpenses > 0 ? Math.round((data.netTotal / totalExpenses) * 100) : 0,
-      transactions: data.transactions,
-    }))
+    .map(([category, data]) => {
+      const isConfigured = configuredSet.has(category.trim().toLowerCase());
+      const meta = catMetadataMap.get(category.trim().toLowerCase());
+      return {
+        category,
+        amount: data.netTotal,
+        grossAmount: data.grossTotal,
+        refundAmount: data.refundTotal,
+        netAmount: data.netTotal,
+        transactionCount: data.count,
+        percentage: totalExpenses > 0 ? Math.round((data.netTotal / totalExpenses) * 100) : 0,
+        isConfigured,
+        icon: meta?.icon,
+        color: meta?.color,
+        transactions: data.transactions,
+      };
+    })
     .sort((a, b) => b.amount - a.amount);
+
+  // Compute Total Actual Expense for configured/active categories
+  let totalActualExpenseCents = 0;
+  for (const [catName, catData] of categoryMap.entries()) {
+    if (configuredSet.has(catName.trim().toLowerCase())) {
+      totalActualExpenseCents += toCents(catData.netTotal);
+    }
+  }
+  const totalActualExpense = fromCents(totalActualExpenseCents);
+
+  // Build Actual Expense summary list for active configured categories with genuine positive spending (>= ₹1.00)
+  // Categories with no transactions or zero/negative net spending are excluded from the grid display
+  // but remain saved in user configuration. Sorted descending by net amount, then alphabetically.
+  const actualExpenseCategories = configuredCategories
+    .map((catName) => {
+      const lower = catName.trim().toLowerCase();
+      const matchingKey = Array.from(categoryMap.keys()).find((k) => k.trim().toLowerCase() === lower);
+      const entry = matchingKey ? categoryMap.get(matchingKey) : undefined;
+      const meta = catMetadataMap.get(lower);
+
+      const netAmount = entry ? entry.netTotal : 0;
+      const grossAmount = entry ? entry.grossTotal : 0;
+      const refundAmount = entry ? entry.refundTotal : 0;
+      const count = entry ? entry.count : 0;
+      const percentage = totalActualExpense > 0 ? Math.round((netAmount / totalActualExpense) * 100) : 0;
+
+      return {
+        category: catName,
+        amount: netAmount,
+        grossAmount,
+        refundAmount,
+        netAmount,
+        transactionCount: count,
+        percentage,
+        isConfigured: true,
+        icon: meta?.icon || 'Tag',
+        color: meta?.color || '#f97316',
+      };
+    })
+    .filter((c) => c.transactionCount > 0 && c.amount > 0)
+    .sort((a, b) => b.amount - a.amount || a.category.localeCompare(b.category));
 
   const highestCategory =
     categoryBreakdown.length > 0
@@ -1140,6 +1206,9 @@ export async function getMonthlyExpensesSummary(
     linkedRefunds,
     unlinkedRefunds,
     netExpenses,
+    totalActualExpense,
+    configuredCategories,
+    actualExpenseCategories,
     transactionCount,
     highestCategory,
     averageDailySpend,
@@ -1226,6 +1295,87 @@ export async function updateConfiguredIncomeCategories(
     };
   } else {
     user.preferences.incomeCategories = cleanCategories;
+  }
+
+  await user.save();
+  return cleanCategories;
+}
+
+/**
+ * Retrieves all available expense categories (seeded default categories + custom user active expense categories)
+ * alongside user's current configured selection.
+ */
+export async function getAvailableExpenseCategories(userId: mongoose.Types.ObjectId) {
+  const user = await User.findById(userId);
+  const configuredCategories =
+    user?.preferences?.expenseCategories && Array.isArray(user.preferences.expenseCategories)
+      ? user.preferences.expenseCategories
+      : [];
+
+  const configuredSet = new Set(configuredCategories.map((c) => c.trim().toLowerCase()));
+
+  // Fetch custom categories created by this user with type 'expense' that are active
+  const customCategories = await Category.find({
+    userId,
+    type: 'expense',
+    isActive: { $ne: false },
+  });
+
+  const availableMap = new Map<string, { name: string; isCustom: boolean; isConfigured: boolean; icon?: string; color?: string }>();
+
+  // Add default expense categories
+  for (const def of DEFAULT_EXPENSE_CATEGORIES) {
+    availableMap.set(def.name.toLowerCase(), {
+      name: def.name,
+      isCustom: false,
+      isConfigured: configuredSet.has(def.name.toLowerCase()),
+      icon: def.icon,
+      color: def.color,
+    });
+  }
+
+  // Add custom active expense categories
+  for (const cust of customCategories) {
+    availableMap.set(cust.name.toLowerCase(), {
+      name: cust.name,
+      isCustom: true,
+      isConfigured: configuredSet.has(cust.name.toLowerCase()),
+      icon: cust.icon || 'Tag',
+      color: cust.color || '#f97316',
+    });
+  }
+
+  return {
+    configuredCategories,
+    categories: Array.from(availableMap.values()),
+  };
+}
+
+/**
+ * Updates user's configured expense categories.
+ */
+export async function updateConfiguredExpenseCategories(
+  userId: mongoose.Types.ObjectId,
+  categories: string[]
+) {
+  const cleanCategories = Array.from(
+    new Set(categories.map((c) => c.trim()).filter((c) => c.length > 0))
+  );
+
+  const user = await User.findById(userId);
+  if (!user) throw new Error('User not found');
+
+  if (!user.preferences) {
+    user.preferences = {
+      theme: 'light',
+      dateFormat: 'YYYY-MM-DD',
+      notifyDueDates: true,
+      notifyBudgetAlerts: true,
+      incomeCategories: ['Salary', 'Freelance income'],
+      expenseCategories: cleanCategories,
+    };
+  } else {
+    user.preferences.expenseCategories = cleanCategories;
   }
 
   await user.save();

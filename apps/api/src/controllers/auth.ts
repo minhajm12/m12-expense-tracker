@@ -365,6 +365,7 @@ export const finishOnboarding = async (req: Request, res: Response): Promise<voi
       creditCards: modulePreferences.creditCards !== false,
       chitFund: modulePreferences.chitFund !== false,
       investment: modulePreferences.investment !== false,
+      groceryList: modulePreferences.groceryList !== false,
     };
   }
 
@@ -408,6 +409,7 @@ export const finishOnboarding = async (req: Request, res: Response): Promise<voi
           availableCredit,
           billingCycleClosingDay: Number(card.billingCycleClosingDay) || Number(card.billingCycleDay) || 1,
           paymentDueDay: Number(card.paymentDueDay) || 20,
+          gracePeriodDays: Number(card.gracePeriodDays) || 15,
         });
       }
     }

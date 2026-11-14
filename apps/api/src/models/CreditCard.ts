@@ -11,6 +11,7 @@ export interface ICreditCard extends Document {
   creditLimit: number;
   billingCycleClosingDay: number;
   paymentDueDay?: number;
+  gracePeriodDays?: number;
   openingOutstanding: number;
   openingOutstandingDate: Date;
   currentOutstanding: number;
@@ -70,6 +71,13 @@ const CreditCardSchema = new Schema<ICreditCard>(
       required: false,
       min: 1,
       max: 31,
+    },
+    gracePeriodDays: {
+      type: Number,
+      required: false,
+      default: 15,
+      min: [1, 'Grace period must be at least 1 day'],
+      max: [90, 'Grace period cannot exceed 90 days'],
     },
     openingOutstanding: {
       type: Number,

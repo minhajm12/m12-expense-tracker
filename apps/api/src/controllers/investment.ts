@@ -60,13 +60,14 @@ export const getInvestmentDashboard = async (
 
       const summary = await computeInvestmentSummary(inv._id, userId);
 
-      totalHistoricalInvestedCents += toCents(summary.totalHistoricalContributed);
+      const itemTotalInvested = summary.totalContributionsInvested ?? summary.totalInvested ?? summary.totalHistoricalContributed ?? 0;
+      totalHistoricalInvestedCents += toCents(itemTotalInvested);
       totalInvestedThisMonthCents += toCents(summary.totalPaidThisMonth);
 
       // Category breakdown
       const cat = inv.category || 'Other Investments';
       const catEntry = categoryMap.get(cat) || { totalCents: 0, count: 0 };
-      catEntry.totalCents += toCents(summary.totalHistoricalContributed);
+      catEntry.totalCents += toCents(itemTotalInvested);
       catEntry.count += 1;
       categoryMap.set(cat, catEntry);
 

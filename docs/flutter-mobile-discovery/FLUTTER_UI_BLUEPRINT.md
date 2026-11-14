@@ -57,7 +57,7 @@ Because the web sidebar contains 14+ modules, attempting to place everything in 
    - Pass-Through Money
    - Budgets & Recurring
    - Reports & CSV Export
-   - To-Do & Grocery Lists
+   - Grocery List (Standalone)
    - Settings & Resets
 
 ---
@@ -73,8 +73,10 @@ Because the web sidebar contains 14+ modules, attempting to place everything in 
 | `/` | `DashboardScreen` | Staggered sliver list: Balance Carousel, 6-month Bar/Line chart, Liquidity pills, Recent Transactions sliver, FAB. |
 | `/accounts` | `AccountsScreen` | Horizontal Bank Card carousel, Cash In Hand Card with live adjust button, Bank Transfer bottom sheet. |
 | `/transactions` | `TransactionsScreen` | Sticky search header, filter chips (Type, Account, Category), paginated transaction list with dismissible swipe actions. |
-| `/expenses` | `ExpensesScreen` | Category breakdown pie chart, net expense summary card, linked refund disclosure pills. |
-| `/income` | `IncomeScreen` | Income source cards, monthly aggregate breakdown. |
+| `/expenses` | `ExpensesScreen` | Category breakdown pie chart, net expense summary card, Active Categories configuration sheet, dedicated Actual Expense section displaying monthly active category spend, and linked refund disclosure pills. |
+| `/income` | `IncomeScreen` | Income source cards, monthly aggregate breakdown, Active Categories configuration sheet. |
+| `/investments` | `InvestmentsScreen` | Portfolio summary, asset value cards, unified Total Contributed (historical + actual), commitment progress bar. |
+| `/investments/[id]` | `InvestmentDetailScreen` | Single asset amortization, contribution payment timeline, winner settlement. |
 | `/category-wise` | `CategoryWiseScreen` | Segmented tab control (`Expense` vs `Income`), all-time spend cards with transaction counts. |
 | `/category-wise/[id]` | `CategoryDetailScreen` | Category stats header, infinite scroll transaction ledger filtered to category. |
 | `/credit-cards` | `CreditCardsScreen` | Card visual representations (showing limit progress bar, ongoing spend, previous due date). |
@@ -87,11 +89,8 @@ Because the web sidebar contains 14+ modules, attempting to place everything in 
 | `/budgets` | `BudgetsScreen` | Category progress bars showing spent vs limit with warning color transitions (green $\to$ amber $\to$ red). |
 | `/recurring` | `RecurringScreen` | Active templates, next execution dates, skip/execute buttons. |
 | `/reports` | `ReportsScreen` | Monthly statement generator, category pie chart, native CSV export share sheet. |
-| `/todo` | `TodoListScreen` | Grid of list cards (Standard and Grocery lists), progress indicators, inline list creation sheet. |
-| `/todo/[id]` | `TodoDetailScreen` | Reorderable list view of tasks, checkbox toggle, inline quick-add input at screen bottom. |
-| `/todo/my-day` | `MyDayScreen` | Tasks scheduled for current day with date header. |
-| `/todo/upcoming` | `UpcomingTasksScreen` | Grouped sliver list of future tasks organized by due date. |
-| `/todo/completed` | `CompletedTasksScreen` | Archive list of completed tasks with uncheck action. |
+| `/grocery-list` | `GroceryListScreen` | Dedicated shopping checklist with immediate state sync, item name & optional quantity inputs, purchased checkbox with strikethrough styling, and Clear All confirmation dialog. |
+| `/todo` | Redirect | Legacy route backward-compatibility redirecting to `GroceryListScreen`. |
 | `/settings` | `SettingsScreen` | Profile avatar, full name, email, password change modal. |
 | `/settings/application` | `ApplicationSettingsScreen`| Switch list tiles for each module toggle, designated chit bank dropdown, category manager. |
 | `/settings/reset-delete`| `ResetDeleteScreen` | Critical red-bordered cards for selective resets and account deletion dialog. |

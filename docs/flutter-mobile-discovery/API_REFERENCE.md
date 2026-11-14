@@ -189,29 +189,36 @@ Every backend endpoint in M12 Expense Tracker follows a uniform RESTful envelope
 
 ---
 
-## 11. To-Do & Grocery Lists (`/api/v1/todo`)
+## 11. Grocery List & To-Do (`/api/v1/todo`)
 
 | Method | Endpoint | Auth | Purpose | Request Body / Query | Success Response Data | Flutter Suitability |
 |---|---|---|---|---|---|---|
-| `GET` | `/api/v1/todo/summary` | Bearer | Summary counters | None | `{ pendingTasks, myDayCount, upcomingCount }` | Direct Use |
-| `GET` | `/api/v1/todo/my-day` | Bearer | Tasks for today | None | `[ { _id, title, isCompleted, priority, ... } ]` | Direct Use |
-| `GET` | `/api/v1/todo/upcoming` | Bearer | Future scheduled tasks | None | `[ { _id, title, dueDate, listId } ]` | Direct Use |
-| `GET` | `/api/v1/todo/completed`| Bearer | Historical completed tasks | None | `[ { _id, title, completedAt, listId } ]` | Direct Use |
-| `GET` | `/api/v1/todo/lists` | Bearer | List all to-do lists | None | `[ { _id, name, type, color, icon, taskCount } ]` | Direct Use |
-| `POST` | `/api/v1/todo/lists` | Bearer | Create a new list | `{ name, type, color, icon }` | `{ list }` | Direct Use |
-| `GET` | `/api/v1/todo/lists/:id` | Bearer | Get list & its tasks | URL param: `id` | `{ list, tasks }` | Direct Use |
-| `PATCH`| `/api/v1/todo/lists/:id` | Bearer | Update list metadata | `{ name, color, icon }` | `{ list }` | Direct Use |
-| `DELETE`| `/api/v1/todo/lists/:id` | Bearer | Delete list & all tasks | URL param: `id` | `null` | Direct Use |
-| `GET` | `/api/v1/todo/tasks` | Bearer | Search/filter tasks | Query: `listId, isCompleted, priority`| `[ { _id, title, priority, ... } ]` | Direct Use |
-| `POST` | `/api/v1/todo/tasks` | Bearer | Create new task item | `{ listId, title, priority, dueDate, recurrence, notes }` | `{ task }` | Direct Use |
-| `PATCH`| `/api/v1/todo/tasks/reorder` | Bearer | Batch reorder task order | `{ taskIds: [ "id1", "id2" ] }` | `{ success: true }` | Direct Use |
-| `PATCH`| `/api/v1/todo/tasks/:id` | Bearer | Edit task title/due date | Partial task fields | `{ task }` | Direct Use |
-| `DELETE`| `/api/v1/todo/tasks/:id` | Bearer | Delete single task | URL param: `id` | `null` | Direct Use |
-| `PATCH`| `/api/v1/todo/tasks/:id/toggle` | Bearer | Toggle task completion | None | `{ task, isCompleted, completedAt }` | Direct Use |
+| `GET` | `/api/v1/todo/grocery` | Bearer | Retrieve standalone grocery list | None | `{ list, items, totalCount, pendingCount, purchasedCount }` | Direct Use |
+| `POST` | `/api/v1/todo/grocery/items` | Bearer | Add grocery item | `{ name: string, quantity?: string }` | `{ id, name, quantity, isPurchased, createdAt }` | Direct Use |
+| `PATCH`| `/api/v1/todo/grocery/items/:id/toggle` | Bearer | Toggle purchased state | `{ isPurchased?: boolean }` | `{ id, name, isPurchased, purchasedAt }` | Direct Use |
+| `DELETE`| `/api/v1/todo/grocery/items/:id` | Bearer | Delete grocery item | URL param: `id` | `{ success: true, message }` | Direct Use |
+| `DELETE`| `/api/v1/todo/grocery/clear` | Bearer | Clear all grocery items | None | `{ success: true, message }` | Direct Use |
+| `POST` | `/api/v1/todo/grocery/clear-all` | Bearer | Clear all grocery items | None | `{ success: true, message }` | Direct Use |
+| `GET` | `/api/v1/todo/summary` | Bearer | Legacy summary counters | None | `{ pendingTasks, myDayCount, upcomingCount }` | Backward-Compatible |
+| `GET` | `/api/v1/todo/lists` | Bearer | List all to-do lists | None | `[ { _id, name, type, color, icon, taskCount } ]` | Backward-Compatible |
 
 ---
 
-## 12. Settings & Feature Preferences (`/api/v1/settings`)
+## 12. Reports & Category Tracking (`/api/v1/reports`)
+
+| Method | Endpoint | Auth | Purpose | Request Body / Query | Success Response Data | Flutter Suitability |
+|---|---|---|---|---|---|---|
+| `GET` | `/api/v1/reports/expenses-summary` | Bearer | Monthly expense breakdown | Query: `month=YYYY-MM` | `{ totalExpenses, totalActualExpense, configuredCategories, actualExpenseCategories, categoryBreakdown, ... }` | Direct Use |
+| `GET` | `/api/v1/reports/expense-categories` | Bearer | Get active expense categories | None | `{ configuredCategories: string[], categories: CategoryOption[] }` | Direct Use |
+| `PUT` | `/api/v1/reports/expense-categories` | Bearer | Update active expense categories | `{ categories: string[] }` | `{ configuredCategories: string[], categories: CategoryOption[] }` | Direct Use |
+| `GET` | `/api/v1/reports/income-summary` | Bearer | Monthly income breakdown | Query: `month=YYYY-MM` | `{ totalIncome, totalMonthlyIncome, configuredCategories, categoryBreakdown, ... }` | Direct Use |
+| `GET` | `/api/v1/reports/income-categories` | Bearer | Get active income categories | None | `{ configuredCategories: string[], categories: CategoryOption[] }` | Direct Use |
+| `PUT` | `/api/v1/reports/income-categories` | Bearer | Update active income categories | `{ categories: string[] }` | `{ configuredCategories: string[], categories: CategoryOption[] }` | Direct Use |
+| `GET` | `/api/v1/reports/export-csv` | Bearer | Export transactions to CSV | Query: `from, to, type` | CSV File Stream | Direct Use |
+
+---
+
+## 13. Settings & Feature Preferences (`/api/v1/settings`)
 
 | Method | Endpoint | Auth | Purpose | Request Body / Query | Success Response Data | Flutter Suitability |
 |---|---|---|---|---|---|---|

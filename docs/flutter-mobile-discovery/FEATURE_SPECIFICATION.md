@@ -88,6 +88,10 @@ The core unified double-entry ledger located at `/transactions`. Displays all mo
 - Dedicated view of all personal spending.
 - **Net Expense Computation**: When an expense transaction has linked refunds attached to it, the expense view displays:
   $$\text{Net Expense} = \text{Original Amount} - \text{Total Linked Refunds}$$
+- **Active Expense Categories Tracking**: Users can choose active core living expense categories (stored in `user.preferences.expenseCategories`).
+- **Actual Expense Section & KPI**: Prominent card and summary section at the top of the Expenses page calculating total monthly spending across active categories.
+- **Zero-Spend Visibility**: Active categories with ₹0 recorded spending in the selected month remain visible showing ₹0.00 (not hidden).
+- **Authoritative Exclusions**: Credit card debt repayments, transfers, pass-through disbursements, and non-expense allocations are excluded.
 - Category-level aggregations and monthly comparisons.
 
 ---
@@ -203,22 +207,47 @@ Located at `/pass-through`, managing intermediary funds (money received on behal
 
 ---
 
-## 12. To-Do & Grocery Module
+## 11A. Investments Module
 
 ### Overview
-Located at `/todo`, `/todo/[id]`, `/todo/my-day`, `/todo/upcoming`, and `/todo/completed`.
+Located at `/investments` and `/investments/[id]`, managing long-term asset commitments, external chits, fixed deposits, and recurring capital pools.
 
 ### Core Features
-1. **List Management**: Create custom lists with color, icon, and list type (`standard` vs `grocery`).
-2. **Grocery Checklist Mode**:
-   - Checkbox items designed for rapid in-store checking.
-   - Reset feature to uncheck all items for weekly shopping reuse.
-3. **Task Attributes**: Title, notes, priority (`urgent`, `high`, `medium`, `low`), due date, reminder, recurrence (`daily`, `weekly`, `monthly`).
-4. **Immediate UI Synchronization**: Newly added items appear immediately in the list without requiring navigation or page refresh.
-5. **Smart Aggregate Views**:
-   - **My Day**: Tasks due or completed today.
-   - **Upcoming**: Future scheduled tasks.
-   - **Completed**: Historical log of completed tasks.
+1. **Investment Portfolio Cockpit**: Displays active assets, completed investments, total contributed capital, and payout returns.
+2. **Unified Total Contributed Formula**:
+   $$\text{Total Contributed} = \text{totalHistoricalContributed} + \text{totalActualContributed}$$
+   - Sums all historical pre-tracked installments and all recorded in-app paid contributions (`status: 'paid'`).
+   - Ensures identical values across the main listing cards, summary metrics, and detail amortization schedules.
+3. **Commitment Progress Tracking**:
+   - `remainingContributionCommitment`: Calculates total remaining scheduled due installments until term completion.
+   - Progress bar visually indicates percentage of target capital fulfilled.
+4. **Payout & Settlement Handling**:
+   - Supports payout recording when an investment or external chit matures or is won.
+   - Accurately tracks net cash flow (`payoutAmount - totalInvested`).
+
+---
+
+## 12. Standalone Grocery List Module
+
+### Overview
+Located at `/grocery-list` (replaces general to-do / habit tracking). Dedicated shopping list for groceries with immediate database persistence.
+
+### Core Features
+1. **Dedicated Shopping List**: Focused solely on items to purchase. No priorities, recurrence, or due dates.
+2. **Item Attributes**:
+   - `name`: Required item name (e.g. Milk, Eggs, Bread, Rice).
+   - `quantity`: Optional quantity or packaging unit (e.g. 2 Litres, 1 dozen, 5 kg).
+3. **Purchased State & Strikethrough**:
+   - Unchecked = Pending purchase.
+   - Checked = Purchased (displays strikethrough with subtle muted card styling).
+   - Checked items stay visible in the list until explicitly cleared.
+4. **Immediate UI Synchronization**: Newly added or toggled items update instantly on the screen without manual refresh.
+5. **Clear All Confirmation Dialog**:
+   - `Clear All` button triggers a native confirmation dialog: *"Are you sure you want to clear all grocery items? This action cannot be undone."*
+   - Safely deletes only the authenticated user's grocery items; financial records and other collections are completely unaffected.
+6. **Backward-Compatible Navigation**:
+   - Legacy routes (`/todo`, `/todo/[id]`, `/todo/my-day`, etc.) automatically redirect to `/grocery-list`.
+   - Sidebar navigation renamed from `To-Do` to `Grocery List` with `ShoppingBasket` icon.
 
 ---
 

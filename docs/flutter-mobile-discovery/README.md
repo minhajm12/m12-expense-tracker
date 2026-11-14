@@ -15,8 +15,8 @@ An exhaustive, non-destructive audit of the entire `m12_expense_tracker` monorep
 | **Frontend Web Routes** | **32 Pages** | Next.js 14 App Router (`apps/web/src/app`) |
 | **Backend API Endpoints** | **183 Endpoints** | Across 19 Express router files (`apps/api/src/routes`) |
 | **Database Models** | **26 Models** | Mongoose schemas with strict tenant isolation (`apps/api/src/models`) |
-| **Functional Modules** | **14 Modules** | Dashboard, Accounts, Cash, Transactions, Income, Expenses, Category-Wise, Credit Cards, EMI, Chit Funds, Lending/Borrowing, Pass-Through, To-Do, Settings |
-| **Financial Accounting Invariants** | **12 Core Rules** | Integer cent math, linked refund deductions, non-expense card repayments, chit fund bank segregation |
+| **Functional Modules** | **14 Modules** | Dashboard, Accounts, Cash, Transactions, Income, Expenses, Category-Wise, Credit Cards, EMI, Chit Funds, Lending/Borrowing, Pass-Through, Grocery List, Settings |
+| **Financial Accounting Invariants** | **13 Core Rules** | Integer cent math, linked refund deductions, non-expense card repayments, chit fund bank segregation, unified investment contribution aggregation, active expense core calculations |
 | **Mobile Auth Compatibility** | **100% Native Ready** | Backend accepts `Authorization: Bearer <token>` in headers & returns JWT in JSON response body |
 
 ---
@@ -112,3 +112,25 @@ flowchart TD
 2. **Unified API Gateway**: Both Web and Mobile consume the exact same `/api/v1/*` endpoints.
 3. **Identical Financial Logic**: All balances, interest schedules, statement snapshots, and ledger mutations are computed on the backend using decimal-safe integer cent arithmetic.
 4. **Independent Client Lifecycles**: Web users can update a ledger transaction while a mobile user simultaneously creates an EMI payment; MongoDB atomic operators (`$inc`, `$set`, `$pull`) guarantee ledger consistency.
+
+---
+
+## Recent Application Upgrades & Mobile Parity Directives
+
+1. **Standalone Grocery List Conversion (`/grocery-list`)**:
+   - Replaced general to-do / habit tracking with a clean, dedicated Grocery List.
+   - Dedicated endpoints: `GET /api/v1/todo/grocery`, `POST /api/v1/todo/grocery/items`, `PATCH /api/v1/todo/grocery/items/:id/toggle`, `DELETE /api/v1/todo/grocery/items/:id`, `DELETE /api/v1/todo/grocery/clear`.
+   - Items persist across sessions; purchased items receive strikethrough styling and remain in the list until cleared via Clear All confirmation dialog.
+   - Web route `/todo` permanently redirects to `/grocery-list`.
+
+2. **Active Expense Category Tracking & Actual Expense Reporting**:
+   - Mirrors the Income active category configuration pattern (`user.preferences.expenseCategories`).
+   - Configured via `GET/PUT /api/v1/reports/expense-categories`.
+   - Main Expenses page features an "Actual Expense" KPI card and dedicated summary section aggregating monthly spending across configured active categories.
+   - Active categories with ₹0 spend in the selected month remain visible showing ₹0.00.
+   - Linked refunds are deducted; non-expense transfers, credit card debt repayments, and pass-through funds are strictly excluded.
+
+3. **Unified Investment Total Contributed Calculation**:
+   - Both historical installments (`totalHistoricalContributed`) and in-app paid contributions (`totalActualContributed`) are summed consistently (`totalContributionsInvested`).
+   - Guarantees 100% parity between the main Investments listing cards and individual investment details pages.
+

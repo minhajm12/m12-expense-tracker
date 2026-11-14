@@ -107,6 +107,7 @@ export default function CreditCardDetailPage() {
   const [editLastFour, setEditLastFour] = useState('');
   const [editLimit, setEditLimit] = useState('');
   const [editClosingDay, setEditClosingDay] = useState('15');
+  const [editGracePeriodDays, setEditGracePeriodDays] = useState('15');
   const [editAnnualFee, setEditAnnualFee] = useState('0');
   const [editRewards, setEditRewards] = useState('');
   const [editNotes, setEditNotes] = useState('');
@@ -159,6 +160,7 @@ export default function CreditCardDetailPage() {
     setEditLastFour(card.lastFourDigits || '');
     setEditLimit(card.creditLimit.toString());
     setEditClosingDay(card.billingCycleClosingDay.toString());
+    setEditGracePeriodDays((card.gracePeriodDays ?? 15).toString());
     setEditAnnualFee((card.annualFee || 0).toString());
     setEditRewards(card.rewardsNotes || '');
     setEditNotes(card.notes || '');
@@ -181,6 +183,7 @@ export default function CreditCardDetailPage() {
           lastFourDigits: editLastFour.trim() || undefined,
           creditLimit: parseFloat(editLimit),
           billingCycleClosingDay: parseInt(editClosingDay, 10),
+          gracePeriodDays: parseInt(editGracePeriodDays, 10) || 15,
           annualFee: parseFloat(editAnnualFee) || 0,
           rewardsNotes: editRewards.trim() || undefined,
           notes: editNotes.trim() || undefined,
@@ -549,9 +552,15 @@ export default function CreditCardDetailPage() {
               </span>
             </div>
             <div className="flex justify-between items-center">
+              <span>Grace Period:</span>
+              <span className="font-medium text-foreground">
+                {card.gracePeriodDays ?? 15} Days
+              </span>
+            </div>
+            <div className="flex justify-between items-center">
               <span>Next Payment Due:</span>
               <span className="font-medium text-foreground">
-                {card.nextPaymentDueDate ? new Date(card.nextPaymentDueDate).toLocaleDateString('en-IN', { day: 'numeric', month: 'short' }) : '15 days after closing'}
+                {card.nextPaymentDueDate ? new Date(card.nextPaymentDueDate).toLocaleDateString('en-IN', { day: 'numeric', month: 'short' }) : `${card.gracePeriodDays ?? 15} days after closing`}
               </span>
             </div>
           </CardContent>
@@ -1414,7 +1423,7 @@ export default function CreditCardDetailPage() {
                 />
               </div>
 
-              <div className="space-y-1.5 sm:col-span-2">
+              <div className="space-y-1.5">
                 <label className="text-xs font-semibold uppercase tracking-wider text-muted-foreground">
                   Cycle Closing Day (1–31) *
                 </label>
@@ -1423,15 +1432,30 @@ export default function CreditCardDetailPage() {
                   min="1"
                   max="31"
                   required
-                  className="flex h-10 w-full rounded-lg border border-input bg-background px-3 py-2 text-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                  className="flex h-10 w-full rounded-lg border border-input bg-background px-3 py-2 text-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring font-mono"
                   value={editClosingDay}
                   onChange={(e) => setEditClosingDay(e.target.value)}
                 />
-                <p className="text-[11px] text-muted-foreground">
-                  Payment due date is automatically set to 15 calendar days after statement closing.
-                </p>
+              </div>
+
+              <div className="space-y-1.5">
+                <label className="text-xs font-semibold uppercase tracking-wider text-muted-foreground">
+                  Grace Period (Days) *
+                </label>
+                <input
+                  type="number"
+                  min="1"
+                  max="90"
+                  required
+                  className="flex h-10 w-full rounded-lg border border-input bg-background px-3 py-2 text-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring font-mono"
+                  value={editGracePeriodDays}
+                  onChange={(e) => setEditGracePeriodDays(e.target.value)}
+                />
               </div>
             </div>
+            <p className="text-[11px] text-muted-foreground -mt-1">
+              Number of calendar days after the statement closing date before payment is due.
+            </p>
 
             <div className="space-y-1.5">
               <label className="text-xs font-semibold uppercase tracking-wider text-muted-foreground">

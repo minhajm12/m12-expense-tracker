@@ -82,6 +82,7 @@ export default function CreditCardsPage() {
   const [lastFourDigits, setLastFourDigits] = useState('');
   const [creditLimit, setCreditLimit] = useState('');
   const [closingDay, setClosingDay] = useState('15');
+  const [gracePeriodDays, setGracePeriodDays] = useState('15');
   const [openingOutstanding, setOpeningOutstanding] = useState('0');
   const [openingOutstandingDate, setOpeningOutstandingDate] = useState(() => formatDateToInput(new Date()));
 
@@ -93,6 +94,7 @@ export default function CreditCardsPage() {
   const [editLastFour, setEditLastFour] = useState('');
   const [editLimit, setEditLimit] = useState('');
   const [editClosingDay, setEditClosingDay] = useState('15');
+  const [editGracePeriodDays, setEditGracePeriodDays] = useState('15');
   const [editAnnualFee, setEditAnnualFee] = useState('0');
   const [editRewards, setEditRewards] = useState('');
   const [editNotes, setEditNotes] = useState('');
@@ -182,6 +184,7 @@ export default function CreditCardsPage() {
           lastFourDigits: lastFourDigits || undefined,
           creditLimit: parseFloat(creditLimit),
           billingCycleClosingDay: parseInt(closingDay, 10),
+          gracePeriodDays: parseInt(gracePeriodDays, 10) || 15,
           openingOutstanding: parsedOpeningOutstanding,
           openingOutstandingDate: openingOutstandingDate
             ? parseDateInput(openingOutstandingDate).toISOString()
@@ -198,6 +201,7 @@ export default function CreditCardsPage() {
         setLastFourDigits('');
         setCreditLimit('');
         setClosingDay('15');
+        setGracePeriodDays('15');
         setOpeningOutstanding('0');
         setOpeningOutstandingDate(formatDateToInput(new Date()));
         fetchData();
@@ -219,6 +223,7 @@ export default function CreditCardsPage() {
     setEditLastFour(card.lastFourDigits || '');
     setEditLimit(card.creditLimit.toString());
     setEditClosingDay(card.billingCycleClosingDay.toString());
+    setEditGracePeriodDays((card.gracePeriodDays ?? 15).toString());
     setEditAnnualFee((card.annualFee || 0).toString());
     setEditRewards(card.rewardsNotes || '');
     setEditNotes(card.notes || '');
@@ -245,6 +250,7 @@ export default function CreditCardsPage() {
           lastFourDigits: editLastFour || undefined,
           creditLimit: parseFloat(editLimit),
           billingCycleClosingDay: parseInt(editClosingDay, 10),
+          gracePeriodDays: parseInt(editGracePeriodDays, 10) || 15,
           annualFee: parseFloat(editAnnualFee) || 0,
           rewardsNotes: editRewards || undefined,
           notes: editNotes || undefined,
@@ -605,7 +611,7 @@ export default function CreditCardsPage() {
                 <div className="flex items-center justify-between text-xs text-slate-400 pt-3 mt-2 border-t border-slate-800/60">
                   <span className="flex items-center gap-1 text-[11px]">
                     <Calendar className="h-3.5 w-3.5" />
-                    Closes: {c.billingCycleClosingDay}th | Due: {c.nextPaymentDueDate ? new Date(c.nextPaymentDueDate).toLocaleDateString('en-IN', { day: 'numeric', month: 'short' }) : '15 days after closing'}
+                    Closes: {c.billingCycleClosingDay}th | Grace: {c.gracePeriodDays ?? 15}d | Due: {c.nextPaymentDueDate ? new Date(c.nextPaymentDueDate).toLocaleDateString('en-IN', { day: 'numeric', month: 'short' }) : `${c.gracePeriodDays ?? 15} days after closing`}
                   </span>
                   <div className="flex items-center space-x-3">
                     <button
@@ -729,7 +735,7 @@ export default function CreditCardsPage() {
               </div>
             </div>
 
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
               <div className="space-y-1.5">
                 <label className="text-xs font-semibold uppercase tracking-wider text-muted-foreground">
                   Credit Limit *
@@ -758,11 +764,26 @@ export default function CreditCardsPage() {
                   onChange={(e) => setClosingDay(e.target.value)}
                   required
                 />
-                <p className="text-[11px] text-muted-foreground">
-                  Payment due date is automatically set to 15 calendar days after statement closing.
-                </p>
+              </div>
+
+              <div className="space-y-1.5">
+                <label className="text-xs font-semibold uppercase tracking-wider text-muted-foreground">
+                  Grace Period (Days) *
+                </label>
+                <input
+                  type="number"
+                  min={1}
+                  max={90}
+                  className="flex h-10 w-full rounded-lg border border-input bg-background px-3 py-2 text-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring font-mono"
+                  value={gracePeriodDays}
+                  onChange={(e) => setGracePeriodDays(e.target.value)}
+                  required
+                />
               </div>
             </div>
+            <p className="text-[11px] text-muted-foreground -mt-1">
+              Number of calendar days after the statement closing date before payment is due.
+            </p>
 
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
               <div className="space-y-1.5">
@@ -1280,7 +1301,7 @@ export default function CreditCardsPage() {
             </div>
 
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-              <div className="space-y-1.5 sm:col-span-2">
+              <div className="space-y-1.5">
                 <label className="text-xs font-semibold uppercase tracking-wider text-muted-foreground">
                   Cycle Closing Day (1-31) *
                 </label>
@@ -1293,11 +1314,26 @@ export default function CreditCardsPage() {
                   onChange={(e) => setEditClosingDay(e.target.value)}
                   required
                 />
-                <p className="text-[11px] text-muted-foreground">
-                  Payment due date is automatically set to 15 calendar days after statement closing.
-                </p>
+              </div>
+
+              <div className="space-y-1.5">
+                <label className="text-xs font-semibold uppercase tracking-wider text-muted-foreground">
+                  Grace Period (Days) *
+                </label>
+                <input
+                  type="number"
+                  min={1}
+                  max={90}
+                  className="flex h-10 w-full rounded-lg border border-input bg-background px-3 py-2 text-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring font-mono"
+                  value={editGracePeriodDays}
+                  onChange={(e) => setEditGracePeriodDays(e.target.value)}
+                  required
+                />
               </div>
             </div>
+            <p className="text-[11px] text-muted-foreground -mt-1">
+              Number of calendar days after the statement closing date before payment is due.
+            </p>
 
             <div className="space-y-1.5">
               <label className="text-xs font-semibold uppercase tracking-wider text-muted-foreground">

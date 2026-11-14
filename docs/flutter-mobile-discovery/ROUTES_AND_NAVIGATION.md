@@ -13,7 +13,7 @@ The web frontend implements exactly **32 distinct page routes** inside `apps/web
 | `/reset-password` | Reset Password | Public Auth | OTP verification & new password | OTP entry, new password confirmation, token exchange | `POST /api/v1/auth/verify-reset-otp`<br/>`POST /api/v1/auth/reset-password` |
 | `/accounts` | Accounts & Cash | Main Navigation | Liquidity management | Bank cards list, cash-in-hand card, manual cash balance adjust, bank transfer modal | `GET /api/v1/accounts`<br/>`GET /api/v1/accounts/total-cash`<br/>`POST /api/v1/accounts/cash-in-hand/adjust`<br/>`POST /api/v1/transactions/transfer` |
 | `/transactions` | Transactions Ledger | Income & Expense | Full unified ledger | Paginated transactions table, date filters, search, add/edit/delete, category filter, linked refund viewer | `GET /api/v1/transactions`<br/>`POST /api/v1/transactions`<br/>`PATCH /api/v1/transactions/:id`<br/>`DELETE /api/v1/transactions/:id` |
-| `/expenses` | Expenses Analysis | Income & Expense | Expense-focused tracking | Net expense breakdown, linked refund offsets, category aggregations | `GET /api/v1/reports/expenses-summary`<br/>`GET /api/v1/transactions?type=expense` |
+| `/expenses` | Expenses Analysis | Income & Expense | Expense-focused tracking | Net expense breakdown, linked refund offsets, category aggregations, Active Expense Categories configuration dialog, dedicated Actual Expense section | `GET /api/v1/reports/expenses-summary`<br/>`GET /api/v1/reports/expense-categories`<br/>`PUT /api/v1/reports/expense-categories`<br/>`GET /api/v1/transactions?type=expense` |
 | `/income` | Income Analysis | Income & Expense | Income-focused tracking | Source breakdown, monthly aggregates, salary/business logs | `GET /api/v1/reports/income-summary`<br/>`GET /api/v1/transactions?type=income` |
 | `/category-wise` | Category Wise | Income & Expense | Category aggregate statistics | All-time totals, transaction counts per category, expense/income tabs | `GET /api/v1/categories/analytics` |
 | `/category-wise/[id]` | Category Detail | Category Wise | Deep drilldown for single category | Category all-time transactions, refund reconciliation, average spend | `GET /api/v1/categories/:id/details`<br/>`GET /api/v1/categories/:id/transactions` |
@@ -26,14 +26,12 @@ The web frontend implements exactly **32 distinct page routes** inside `apps/web
 | `/lending-borrowing` | Lending & Borrowing | Main Navigation | Person-to-person debt | Net lending vs borrowing balance, person cards, partial repayment modal | `GET /api/v1/lending-borrowing/summary`<br/>`GET /api/v1/lending-borrowing`<br/>`POST /api/v1/lending-borrowing/:id/repayments` |
 | `/budgets` | Budgets | Main Navigation | Monthly category spending caps | Category budget limits, actual progress bars, overspend alerts | `GET /api/v1/budgets`<br/>`POST /api/v1/budgets`<br/>`PUT /api/v1/budgets/:id` |
 | `/recurring` | Recurring Rules | Main Navigation | Automated scheduling | Daily/weekly/monthly transaction templates, skip/execute occurrence | `GET /api/v1/recurring`<br/>`POST /api/v1/recurring`<br/>`POST /api/v1/recurring/:id/execute` |
-| `/investments` | Investments | Main Navigation | Asset investment pools | Investment dashboard, asset value, dividends, contribution logs | `GET /api/v1/investments/dashboard`<br/>`GET /api/v1/investments`<br/>`POST /api/v1/investments` |
-| `/investments/[id]` | Investment Details | Investments | Single asset performance | Payout records, contribution history, winner settlement | `GET /api/v1/investments/:id`<br/>`POST /api/v1/investments/:id/pay` |
+| `/investments` | Investments | Main Navigation | Asset investment pools | Investment dashboard, asset value, dividends, contribution logs, unified Total Contributed (historical + in-app actual) | `GET /api/v1/investments/dashboard`<br/>`GET /api/v1/investments`<br/>`POST /api/v1/investments` |
+| `/investments/[id]` | Investment Details | Investments | Single asset performance | Payout records, contribution history, winner settlement, matched Total Contributed | `GET /api/v1/investments/:id`<br/>`POST /api/v1/investments/:id/pay` |
 | `/reports` | Reports & Export | Main Navigation | Formal statements & CSV export | Monthly Income/Expense statement, CSV export, tax summaries | `GET /api/v1/reports`<br/>`GET /api/v1/reports/export-csv` |
-| `/todo` | To-Do Lists | Main Navigation | Task & grocery management | All lists grid, grocery checklist badges, list creation dialog | `GET /api/v1/todo/lists`<br/>`POST /api/v1/todo/lists`<br/>`GET /api/v1/todo/summary` |
-| `/todo/[id]` | To-Do List Detail | To-Do Lists | Task execution inside list | Inline task creator, task completion checkbox, drag-and-drop reorder | `GET /api/v1/todo/lists/:id`<br/>`POST /api/v1/todo/tasks`<br/>`PATCH /api/v1/todo/tasks/:id/toggle` |
-| `/todo/my-day` | My Day | To-Do Lists | Tasks focused on current day | Aggregated tasks scheduled or completed today | `GET /api/v1/todo/my-day`<br/>`PATCH /api/v1/todo/tasks/:id/toggle` |
-| `/todo/upcoming` | Upcoming Tasks | To-Do Lists | Future scheduled tasks | Tasks due in future days grouped by date | `GET /api/v1/todo/upcoming` |
-| `/todo/completed` | Completed Tasks | To-Do Lists | Task archive | Historical completed tasks across all lists | `GET /api/v1/todo/completed` |
+| `/grocery-list` | Grocery List | Main Navigation | Standalone shopping list | Persistent grocery items, checkmark purchased status (with strikethrough), quantity badge, Clear All confirmation dialog | `GET /api/v1/todo/grocery`<br/>`POST /api/v1/todo/grocery/items`<br/>`PATCH /api/v1/todo/grocery/items/:id/toggle`<br/>`DELETE /api/v1/todo/grocery/items/:id`<br/>`DELETE /api/v1/todo/grocery/clear` |
+| `/todo` | To-Do Legacy (Redirect) | Main Navigation | Backward-compatibility | Automatically redirects user to `/grocery-list` | Client redirect + SSR Rewrite |
+| `/todo/*` | To-Do Subroutes (Redirect) | Main Navigation | Backward-compatibility | Automatically redirects `/todo/[id]`, `/my-day`, `/upcoming`, `/completed` to `/grocery-list` | Client redirect + SSR Rewrite |
 | `/settings` | Settings Home | Main Navigation | Profile & system preferences | User profile name, email, password change | `GET /api/v1/auth/me`<br/>`PATCH /api/v1/auth/me`<br/>`POST /api/v1/auth/change-password` |
 | `/settings/application`| Application Settings | Settings | Feature configuration | Module toggles, designated chit fund bank, category enable/disable/delete | `GET /api/v1/settings`<br/>`PATCH /api/v1/settings/modules`<br/>`GET /api/v1/categories` |
 | `/settings/reset-delete`| Reset & Delete | Settings | Critical data management | Selective module resets (EMI, Chit, Lending), full financial wipe, delete account | `POST /api/v1/settings/reset-transactions`<br/>`POST /api/v1/settings/reset-all-financial-data`<br/>`POST /api/v1/settings/delete-account` |
@@ -69,7 +67,7 @@ graph TD
         Budget["Budgets (/budgets)"]
         Recur["Recurring (/recurring)"]
         Reports["Reports (/reports)"]
-        Todo["To-Do & Grocery (/todo)"]
+        Grocery["Grocery List (/grocery-list)"]
     end
 
     subgraph SettingsGroup["Settings (Collapsible)"]
@@ -91,10 +89,6 @@ graph TD
     CC --> CCDetail["Card Detail & Cycles (/credit-cards/:id)"]
     EMI --> EMIDetail["Amortization & Schedule (/emi/:id)"]
     Inv --> InvDetail["Investment Detail (/investments/:id)"]
-    Todo --> TodoDetail["List Tasks (/todo/:id)"]
-    Todo --> MyDay["My Day (/todo/my-day)"]
-    Todo --> Upcoming["Upcoming (/todo/upcoming)"]
-    Todo --> Completed["Completed (/todo/completed)"]
 ```
 
 ---
@@ -111,7 +105,7 @@ The sidebar conditionally renders items based on the user's `modulePreferences` 
 - `creditCardsEnabled`: Controls `/credit-cards`. Defaults to `true`.
 - `budgetEnabled`: Controls `/budgets`. Defaults to `true`.
 - `recurringEnabled`: Controls `/recurring`. Defaults to `true`.
-- **Always Visible**: Dashboard (`/`), Accounts (`/accounts`), Reports (`/reports`), To-Do (`/todo`), and Settings (`/settings/*`).
+- **Always Visible**: Dashboard (`/`), Accounts (`/accounts`), Reports (`/reports`), Grocery List (`/grocery-list`), and Settings (`/settings/*`).
 
 ---
 

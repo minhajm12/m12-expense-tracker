@@ -21,6 +21,7 @@ import {
   Landmark,
   PieChart,
   TrendingUp,
+  ShoppingBasket,
 } from 'lucide-react';
 import { BankAccount, ModulePreferences } from '@finora/shared';
 import { emitDataChange } from '@/lib/data-sync';
@@ -35,6 +36,7 @@ export default function ApplicationSettingsPage() {
   const [creditCards, setCreditCards] = useState(true);
   const [chitFund, setChitFund] = useState(true);
   const [investment, setInvestment] = useState(true);
+  const [groceryList, setGroceryList] = useState(true);
   const [saving, setSaving] = useState(false);
 
   const [accounts, setAccounts] = useState<BankAccount[]>([]);
@@ -51,6 +53,7 @@ export default function ApplicationSettingsPage() {
       setCreditCards(user.modulePreferences.creditCards !== false);
       setChitFund(user.modulePreferences.chitFund !== false);
       setInvestment(user.modulePreferences.investment !== false);
+      setGroceryList(user.modulePreferences.groceryList !== false);
     }
   }, [user]);
 
@@ -88,6 +91,7 @@ export default function ApplicationSettingsPage() {
       creditCards,
       chitFund,
       investment,
+      groceryList,
     };
     const updated = { ...current, [key]: !current[key] };
 
@@ -100,20 +104,21 @@ export default function ApplicationSettingsPage() {
     if (key === 'creditCards') setCreditCards(updated.creditCards);
     if (key === 'chitFund') setChitFund(updated.chitFund);
     if (key === 'investment') setInvestment(updated.investment);
+    if (key === 'groceryList') setGroceryList(updated.groceryList);
 
     setSaving(true);
     try {
-      const res = await fetch(`${getApiUrl()}/api/v1/users/profile`, {
-        method: 'PATCH',
+      const res = await fetch(`${getApiUrl()}/api/v1/settings/module-preferences`, {
+        method: 'PUT',
         headers: { 'Content-Type': 'application/json' },
         credentials: 'include',
-        body: JSON.stringify({ modulePreferences: updated }),
+        body: JSON.stringify(updated),
       });
       const json = await res.json();
       if (res.ok && json.success) {
         toast.success(`Feature preference updated successfully`);
         await refreshUser();
-        emitDataChange('user');
+        emitDataChange('all');
       } else {
         toast.error(json.error?.message || 'Failed to update preferences');
         // Revert local state
@@ -125,6 +130,7 @@ export default function ApplicationSettingsPage() {
         setCreditCards(current.creditCards);
         setChitFund(current.chitFund);
         setInvestment(current.investment);
+        setGroceryList(current.groceryList);
       }
     } catch {
       toast.error('Network error saving preferences');
@@ -232,6 +238,14 @@ export default function ApplicationSettingsPage() {
               icon: TrendingUp,
               colorClass: 'bg-emerald-500/10 text-emerald-500 border-emerald-500/20',
               enabled: investment,
+            },
+            {
+              key: 'groceryList' as const,
+              title: 'Grocery List',
+              description: 'Manage grocery items, checklists, and purchased statuses.',
+              icon: ShoppingBasket,
+              colorClass: 'bg-teal-500/10 text-teal-500 border-teal-500/20',
+              enabled: groceryList,
             },
           ].map((m) => {
             const Icon = m.icon;

@@ -28,6 +28,7 @@ import {
   RotateCcw,
   LogOut,
   ListChecks,
+  ShoppingBasket,
 } from 'lucide-react';
 import { cn } from '@/lib/utils';
 import { Logo } from '@/components/ui/logo';
@@ -54,6 +55,7 @@ export function Sidebar({ className, onNavigate }: SidebarProps) {
   const creditCardsEnabled = user?.modulePreferences?.creditCards !== false;
   const chitFundEnabled = user?.modulePreferences?.chitFund !== false;
   const investmentEnabled = user?.modulePreferences?.investment !== false;
+  const groceryListEnabled = user?.modulePreferences?.groceryList !== false;
 
   const isIncomeExpenseActive =
     pathname === '/transactions' ||
@@ -109,7 +111,7 @@ export function Sidebar({ className, onNavigate }: SidebarProps) {
     ...(budgetEnabled ? [{ name: 'Budgets', href: '/budgets', icon: PieChart }] : []),
     ...(recurringEnabled ? [{ name: 'Recurring', href: '/recurring', icon: Repeat }] : []),
     { name: 'Reports', href: '/reports', icon: FileText },
-    { name: 'To-Do', href: '/todo', icon: ListChecks },
+    ...(groceryListEnabled ? [{ name: 'Grocery List', href: '/grocery-list', icon: ShoppingBasket }] : []),
   ];
 
   const settingsChildren = [
@@ -281,8 +283,8 @@ export function Sidebar({ className, onNavigate }: SidebarProps) {
           {/* Secondary Links: Lending, EMI, Chit Fund, Investments, Credit Cards, Budgets, Recurring, Reports, To-Do */}
           {secondaryNavigation.map((item) => {
             const isActive =
-              item.href === '/todo'
-                ? pathname === '/todo' || pathname.startsWith('/todo/')
+              item.href === '/grocery-list'
+                ? pathname === '/grocery-list' || pathname.startsWith('/grocery-list/') || pathname === '/todo' || pathname.startsWith('/todo/')
                 : pathname === item.href;
             const Icon = item.icon;
 

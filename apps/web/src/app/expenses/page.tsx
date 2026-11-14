@@ -5,6 +5,7 @@ import { Card, CardHeader, CardTitle, CardDescription, CardContent } from '@/com
 import { Button } from '@/components/ui/button';
 import { Badge } from '@/components/ui/badge';
 import { Skeleton } from '@/components/ui/skeleton';
+import { Input } from '@/components/ui/input';
 import { toast } from '@/components/ui/toast';
 import { MonthYearPicker } from '@/components/ui/month-year-picker';
 import {
@@ -25,6 +26,9 @@ import {
   ExternalLink,
   X,
   RotateCcw,
+  Sliders,
+  Check,
+  Search,
 } from 'lucide-react';
 import {
   formatCurrency,
@@ -80,6 +84,14 @@ export default function ExpensesPage() {
   const [loading, setLoading] = useState<boolean>(!cachedExp);
   const [selectedCategory, setSelectedCategory] = useState<string | null>(null);
   const [viewingTransaction, setViewingTransaction] = useState<MonthlyExpenseTransaction | null>(null);
+
+  // Active Expense Categories configuration modal state
+  const [showCategoriesModal, setShowCategoriesModal] = useState<boolean>(false);
+  const [availableCategories, setAvailableCategories] = useState<Array<{ name: string; isCustom: boolean; isConfigured: boolean; icon?: string; color?: string }>>([]);
+  const [selectedCategories, setSelectedCategories] = useState<Set<string>>(new Set());
+  const [savingCategories, setSavingCategories] = useState<boolean>(false);
+  const [loadingCategories, setLoadingCategories] = useState<boolean>(false);
+  const [categorySearch, setCategorySearch] = useState<string>('');
 
   // Month navigation helpers
   const handlePrevMonth = () => {
@@ -147,6 +159,84 @@ export default function ExpensesPage() {
     return data.allTransactions.filter((tx) => tx.category === selectedCategory);
   }, [data, selectedCategory]);
 
+  // Only display categories with genuine positive spending (>= ₹1.00 and transactionCount > 0)
+  // Sorted descending by amount, then alphabetically by category
+  const displayedActualCategories = useMemo(() => {
+    if (!data?.actualExpenseCategories) return [];
+    return [...data.actualExpenseCategories]
+      .filter((c) => c.transactionCount > 0 && c.amount > 0)
+      .sort((a, b) => b.amount - a.amount || a.category.localeCompare(b.category));
+  }, [data?.actualExpenseCategories]);
+
+  // Open Active Expense Categories configuration modal
+  const openCategoriesModal = async () => {
+    setShowCategoriesModal(true);
+    setLoadingCategories(true);
+    setCategorySearch('');
+    try {
+      const res = await authFetch(`${getApiUrl()}/api/v1/reports/expense-categories`);
+      if (res.ok) {
+        const json = await res.json();
+        if (json.success && json.data) {
+          setAvailableCategories(json.data.categories || []);
+          setSelectedCategories(
+            new Set((json.data.configuredCategories || []).map((c: string) => c.trim().toLowerCase()))
+          );
+        }
+      }
+    } catch {
+      toast.error('Failed to load active expense categories');
+    } finally {
+      setLoadingCategories(false);
+    }
+  };
+
+  const handleToggleCategory = (catName: string) => {
+    const key = catName.trim().toLowerCase();
+    setSelectedCategories((prev) => {
+      const next = new Set(prev);
+      if (next.has(key)) {
+        next.delete(key);
+      } else {
+        next.add(key);
+      }
+      return next;
+    });
+  };
+
+  const handleSaveCategories = async () => {
+    setSavingCategories(true);
+    try {
+      const chosenNames = availableCategories
+        .filter((c) => selectedCategories.has(c.name.trim().toLowerCase()))
+        .map((c) => c.name);
+
+      const res = await authFetch(`${getApiUrl()}/api/v1/reports/expense-categories`, {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ categories: chosenNames }),
+      });
+      const json = await res.json();
+      if (res.ok && json.success) {
+        toast.success('Active expense categories updated');
+        setShowCategoriesModal(false);
+        await fetchExpensesReport(true);
+      } else {
+        toast.error(json.error?.message || 'Failed to update active categories');
+      }
+    } catch {
+      toast.error('Network error saving active expense categories');
+    } finally {
+      setSavingCategories(false);
+    }
+  };
+
+  const filteredModalCategories = useMemo(() => {
+    if (!categorySearch.trim()) return availableCategories;
+    const q = categorySearch.toLowerCase().trim();
+    return availableCategories.filter((c) => c.name.toLowerCase().includes(q));
+  }, [availableCategories, categorySearch]);
+
   return (
     <div className="space-y-6">
       {/* Page Header with Month Navigation */}
@@ -202,6 +292,23 @@ export default function ExpensesPage() {
 
           <Button
             variant="outline"
+            size="sm"
+            onClick={openCategoriesModal}
+            className="h-9 gap-1.5 text-xs font-semibold border-rose-500/50 text-rose-600 dark:text-rose-400 hover:border-rose-500"
+            title="Configure Active Expense Categories"
+          >
+            <Sliders className="h-3.5 w-3.5" />
+            <span className="hidden sm:inline">Active Categories</span>
+            <span className="sm:hidden">Categories</span>
+            {data?.configuredCategories && (
+              <Badge variant="secondary" className="ml-0.5 px-1.5 py-0 text-[10px] border-rose-500/40 text-rose-600 dark:text-rose-400">
+                {data.configuredCategories.length}
+              </Badge>
+            )}
+          </Button>
+
+          <Button
+            variant="outline"
             size="icon"
             onClick={() => fetchExpensesReport(true)}
             className="h-9 w-9"
@@ -213,8 +320,8 @@ export default function ExpensesPage() {
         </div>
       </div>
 
-      {/* KPI Overview Cards */}
-      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
+      {/* KPI Overview Cards (5 responsive cards: Total Expenses, Actual Expense, Expense Count, Top Category, Daily Average) */}
+      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-5 gap-4">
         {/* Total Expenses */}
         <Card className="shadow-sm border-border bg-card min-w-0">
           <CardHeader className="flex flex-row items-center justify-between pb-2 space-y-0">
@@ -259,6 +366,46 @@ export default function ExpensesPage() {
                       <span className="text-muted-foreground text-[11px]">vs last month</span>
                     </div>
                   )}
+              </div>
+            )}
+          </CardContent>
+        </Card>
+
+        {/* Actual Expense (Authoritative Active Expense Categories Total) */}
+        <Card className="shadow-sm border-rose-500/40 bg-rose-500/[0.04] min-w-0 ring-1 ring-rose-500/20">
+          <CardHeader className="flex flex-row items-center justify-between pb-2 space-y-0">
+            <div className="flex items-center gap-1.5">
+              <CardTitle className="text-xs font-bold text-rose-600 dark:text-[#CC0000] uppercase tracking-wider">
+                Actual Expense
+              </CardTitle>
+              <Badge variant="outline" className="text-[9px] px-1 py-0 border-rose-500/40 text-rose-600 dark:text-[#CC0000] font-semibold">
+                Active
+              </Badge>
+            </div>
+            <div className="h-8 w-8 rounded-lg border border-rose-500/40 text-rose-600 dark:text-[#CC0000] flex items-center justify-center font-bold">
+              ₹
+            </div>
+          </CardHeader>
+          <CardContent>
+            {loading ? (
+              <Skeleton className="h-8 w-32 mb-1" />
+            ) : (
+              <div className="space-y-1">
+                <div className="text-2xl font-black tracking-tight text-rose-600 dark:text-[#CC0000] font-mono truncate">
+                  {formatCurrency(data?.totalActualExpense || 0)}
+                </div>
+                <div className="flex items-center justify-between text-[11px] pt-0.5">
+                  <span className="text-muted-foreground truncate">
+                    {data?.configuredCategories?.length || 0} active categories
+                  </span>
+                  <button
+                    type="button"
+                    onClick={openCategoriesModal}
+                    className="text-rose-600 dark:text-rose-400 hover:underline font-semibold inline-flex items-center gap-0.5 shrink-0 ml-1"
+                  >
+                    Edit
+                  </button>
+                </div>
               </div>
             )}
           </CardContent>
@@ -338,6 +485,141 @@ export default function ExpensesPage() {
           </CardContent>
         </Card>
       </div>
+
+      {/* Dedicated Actual Expense Section */}
+      <Card className="shadow-sm border-border bg-card min-w-0">
+        <CardHeader className="pb-3 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
+          <div>
+            <div className="flex items-center gap-2">
+              <CardTitle className="text-base font-semibold text-foreground flex items-center gap-2">
+                <Sliders className="h-4 w-4 text-rose-600 dark:text-[#CC0000]" />
+                Actual Expense
+              </CardTitle>
+              <Badge variant="outline" className="text-[10px] px-1.5 py-0 border-rose-500/40 text-rose-600 dark:text-[#CC0000] font-medium">
+                {data?.monthLabel || selectedMonth}
+              </Badge>
+            </div>
+            <CardDescription className="text-xs mt-0.5">
+              Monthly spending across your active core expense categories
+            </CardDescription>
+          </div>
+
+          <div className="flex items-center gap-3">
+            <div className="text-right">
+              <span className="text-[10px] text-muted-foreground uppercase tracking-wider block">Total Actual</span>
+              <span className="font-mono text-lg font-bold text-rose-600 dark:text-[#CC0000]">
+                {formatCurrency(data?.totalActualExpense || 0)}
+              </span>
+            </div>
+            <Button
+              variant="outline"
+              size="sm"
+              onClick={openCategoriesModal}
+              className="text-xs h-8 gap-1.5 border-rose-500/40 text-rose-600 dark:text-rose-400 hover:bg-rose-500/10"
+            >
+              <Sliders className="h-3 w-3" />
+              Configure Categories
+            </Button>
+          </div>
+        </CardHeader>
+        <CardContent>
+          {loading ? (
+            <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 lg:grid-cols-4 gap-3">
+              {[1, 2, 3, 4].map((idx) => (
+                <Skeleton key={idx} className="h-20 w-full rounded-lg" />
+              ))}
+            </div>
+          ) : displayedActualCategories.length === 0 ? (
+            <div className="p-8 text-center border border-dashed rounded-lg border-border/80 bg-muted/10">
+              <div className="max-w-sm mx-auto space-y-2">
+                <Sliders className="h-8 w-8 mx-auto text-muted-foreground/60" />
+                <h4 className="text-sm font-semibold text-foreground">
+                  {data?.configuredCategories && data.configuredCategories.length > 0
+                    ? 'No Expenses in Active Categories'
+                    : 'No Active Categories Configured'}
+                </h4>
+                <p className="text-xs text-muted-foreground">
+                  {data?.configuredCategories && data.configuredCategories.length > 0
+                    ? `None of your ${data.configuredCategories.length} active configured categories have registered spending for ${data?.monthLabel || selectedMonth}.`
+                    : 'Select your core active expense categories to track actual monthly living expenses separately from total cash outflows.'}
+                </p>
+                <Button
+                  size="sm"
+                  onClick={openCategoriesModal}
+                  className="mt-2 text-xs bg-rose-600 hover:bg-rose-700 text-white font-medium"
+                >
+                  {data?.configuredCategories && data.configuredCategories.length > 0
+                    ? 'Manage Active Categories'
+                    : 'Select Active Categories'}
+                </Button>
+              </div>
+            </div>
+          ) : (
+            <div className="space-y-3">
+              <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 lg:grid-cols-4 gap-3">
+                {displayedActualCategories.map((cat, idx) => {
+                  const isSelected = selectedCategory === cat.category;
+                  const catColor = cat.color || EXPENSE_CHART_COLORS[idx % EXPENSE_CHART_COLORS.length];
+                  return (
+                    <div
+                      key={cat.category}
+                      onClick={() => setSelectedCategory(isSelected ? null : cat.category)}
+                      className={`p-3 rounded-lg border transition-all cursor-pointer flex flex-col justify-between gap-2 min-w-0 ${
+                        isSelected
+                          ? 'border-rose-500 bg-[#CC0000]/5 ring-1 ring-rose-500'
+                          : 'border-border bg-muted/20 hover:bg-muted/40'
+                      }`}
+                    >
+                      <div className="flex items-center justify-between text-xs gap-2">
+                        <div className="flex items-center gap-2 min-w-0">
+                          <div
+                            className="w-2.5 h-2.5 rounded-full shrink-0"
+                            style={{ backgroundColor: catColor }}
+                          />
+                          <span className="font-semibold text-foreground truncate">{cat.category}</span>
+                        </div>
+                        <Badge variant="secondary" className="text-[10px] px-1.5 py-0 shrink-0">
+                          {cat.transactionCount} txn{cat.transactionCount !== 1 ? 's' : ''}
+                        </Badge>
+                      </div>
+
+                      <div className="space-y-1">
+                        <div className="flex items-baseline justify-between">
+                          <span className="text-[11px] text-muted-foreground">Actual Spent</span>
+                          <span className={`font-mono text-sm font-bold ${cat.amount > 0 ? 'text-foreground' : 'text-muted-foreground'}`}>
+                            {formatCurrency(cat.amount)}
+                          </span>
+                        </div>
+                        {Boolean(cat.refundAmount && cat.refundAmount > 0) && (
+                          <div className="text-[10px] text-emerald-600 dark:text-emerald-400 font-medium text-right">
+                            Refunds: -{formatCurrency(cat.refundAmount || 0)}
+                          </div>
+                        )}
+                        <div className="h-1.5 w-full bg-[#CC0000]/15 rounded-full overflow-hidden mt-1">
+                          <div
+                            className="h-full bg-rose-600 dark:bg-[#CC0000] rounded-full transition-all duration-300"
+                            style={{ width: `${Math.min(100, Math.max(cat.amount > 0 ? 3 : 0, cat.percentage || 0))}%` }}
+                          />
+                        </div>
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+
+              {/* Total Actual Expense Summary Row */}
+              <div className="flex items-center justify-between p-3 rounded-lg bg-rose-500/[0.04] border border-rose-500/20 text-xs">
+                <span className="text-muted-foreground font-medium">
+                  Total for {displayedActualCategories.length} active {displayedActualCategories.length === 1 ? 'category' : 'categories'} with spending ({data?.monthLabel || selectedMonth})
+                </span>
+                <span className="font-mono font-bold text-sm text-rose-600 dark:text-[#CC0000]">
+                  {formatCurrency(data?.totalActualExpense || 0)}
+                </span>
+              </div>
+            </div>
+          )}
+        </CardContent>
+      </Card>
 
       {/* Visual Charts Section */}
       <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
@@ -515,6 +797,11 @@ export default function ExpensesPage() {
                           }}
                         />
                         <span className="font-semibold text-foreground truncate">{cat.category}</span>
+                        {cat.isConfigured && (
+                          <Badge variant="outline" className="text-[9px] px-1 py-0 border-rose-500/40 text-rose-600 dark:text-[#CC0000] font-semibold shrink-0">
+                            Active
+                          </Badge>
+                        )}
                         <Badge variant="secondary" className="text-[10px] px-1.5 py-0 shrink-0">
                           {cat.transactionCount} txn{cat.transactionCount !== 1 ? 's' : ''}
                         </Badge>
@@ -777,6 +1064,125 @@ export default function ExpensesPage() {
               )}
             </div>
           )}
+        </DialogContent>
+      </Dialog>
+
+      {/* Active Expense Categories Configuration Modal */}
+      <Dialog open={showCategoriesModal} onOpenChange={setShowCategoriesModal}>
+        <DialogContent className="max-w-md">
+          <DialogHeader>
+            <DialogTitle className="text-base font-semibold flex items-center gap-2">
+              <Sliders className="h-4 w-4 text-rose-600 dark:text-[#CC0000]" />
+              Configure Active Expense Categories
+            </DialogTitle>
+            <DialogDescription className="text-xs">
+              Select which expense categories to include in your monthly Actual Expense calculation.
+            </DialogDescription>
+          </DialogHeader>
+
+          <div className="space-y-3 py-2">
+            {/* Search Box */}
+            <div className="relative">
+              <Search className="h-3.5 w-3.5 absolute left-2.5 top-1/2 -translate-y-1/2 text-muted-foreground" />
+              <Input
+                placeholder="Search categories..."
+                value={categorySearch}
+                onChange={(e) => setCategorySearch(e.target.value)}
+                className="pl-8 h-8 text-xs"
+              />
+            </div>
+
+            {loadingCategories ? (
+              <div className="space-y-2 py-4">
+                <Skeleton className="h-9 w-full" />
+                <Skeleton className="h-9 w-full" />
+                <Skeleton className="h-9 w-full" />
+              </div>
+            ) : filteredModalCategories.length === 0 ? (
+              <p className="text-xs text-muted-foreground text-center py-6">
+                No expense categories found.
+              </p>
+            ) : (
+              <div className="space-y-1.5 max-h-64 overflow-y-auto pr-1">
+                {filteredModalCategories.map((cat) => {
+                  const isChecked = selectedCategories.has(cat.name.trim().toLowerCase());
+                  return (
+                    <div
+                      key={cat.name}
+                      onClick={() => handleToggleCategory(cat.name)}
+                      className={`flex items-center justify-between p-2.5 rounded-lg border text-xs cursor-pointer transition-colors ${
+                        isChecked
+                          ? 'border-rose-500/50 bg-rose-500/[0.04] text-foreground font-medium ring-1 ring-rose-500/20'
+                          : 'border-border bg-card hover:bg-muted/30 text-muted-foreground'
+                      }`}
+                    >
+                      <div className="flex items-center gap-2.5 min-w-0">
+                        <div
+                          className={`w-4 h-4 rounded border flex items-center justify-center transition-colors shrink-0 ${
+                            isChecked
+                              ? 'bg-rose-600 border-rose-600 text-white'
+                              : 'border-muted-foreground/40 bg-background'
+                          }`}
+                        >
+                          {isChecked && <Check className="h-3 w-3" />}
+                        </div>
+                        <span className="truncate">{cat.name}</span>
+                        {cat.isCustom && (
+                          <Badge variant="outline" className="text-[9px] py-0 px-1 shrink-0">
+                            Custom
+                          </Badge>
+                        )}
+                      </div>
+                      {isChecked && (
+                        <span className="text-[11px] font-semibold text-rose-600 dark:text-rose-400 shrink-0">
+                          Active
+                        </span>
+                      )}
+                    </div>
+                  );
+                })}
+              </div>
+            )}
+
+            <div className="p-3 rounded-lg bg-muted/40 border border-border text-[11px] text-muted-foreground space-y-1">
+              <p className="font-semibold text-foreground">Rule Definition:</p>
+              <p>
+                <strong>Actual Expense</strong> sums net spending from the selected active categories for the selected month.
+                <br />
+                <strong>Exclusions:</strong> Credit card debt repayments, transfers, and pass-through money are automatically excluded.
+                <br />
+                <strong>Refunds:</strong> Linked refunds are deducted from the respective category and total.
+                <br />
+                <strong>₹0 Display:</strong> Active categories with ₹0 spend in the selected month remain visible.
+              </p>
+            </div>
+
+            <div className="flex items-center justify-end gap-2 pt-2">
+              <Button
+                variant="outline"
+                size="sm"
+                onClick={() => setShowCategoriesModal(false)}
+                disabled={savingCategories}
+                className="text-xs"
+              >
+                Cancel
+              </Button>
+              <Button
+                size="sm"
+                onClick={handleSaveCategories}
+                disabled={savingCategories || loadingCategories}
+                className="text-xs bg-rose-600 hover:bg-rose-700 text-white font-semibold gap-1.5"
+              >
+                {savingCategories ? (
+                  <>
+                    <RefreshCw className="h-3.5 w-3.5 animate-spin" /> Saving...
+                  </>
+                ) : (
+                  'Save Configuration'
+                )}
+              </Button>
+            </div>
+          </div>
         </DialogContent>
       </Dialog>
     </div>

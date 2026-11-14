@@ -8,6 +8,7 @@ import { Button } from '@/components/ui/button';
 import { Badge } from '@/components/ui/badge';
 import { Skeleton } from '@/components/ui/skeleton';
 import { CategoryIcon } from '@/components/ui/category-icon';
+import { MonthYearPicker } from '@/components/ui/month-year-picker';
 import {
   ArrowLeft,
   RotateCcw,
@@ -83,7 +84,10 @@ export default function CategoryDetailsPage() {
 
   const categoryId = params.id as string;
   const tabParam = searchParams.get('tab') || 'expenses';
+  const initialMonth = searchParams.get('month') || '';
 
+  const [selectedMonth, setSelectedMonth] = useState<string>(initialMonth);
+  const [statsMonthLabel, setStatsMonthLabel] = useState<string>('');
   const [category, setCategory] = useState<CategoryDetailsCategory | null>(null);
   const [stats, setStats] = useState<CategoryDetailsStats | null>(null);
   const [loadingHeader, setLoadingHeader] = useState(true);
@@ -95,42 +99,56 @@ export default function CategoryDetailsPage() {
   const [hasMore, setHasMore] = useState(false);
   const [totalCount, setTotalCount] = useState(0);
 
+  // Sync state if URL query params change
+  useEffect(() => {
+    const m = searchParams.get('month') || '';
+    if (m !== selectedMonth) {
+      setSelectedMonth(m);
+    }
+  }, [searchParams]);
+
   const getApiUrl = () => process.env.NEXT_PUBLIC_API_URL || 'http://localhost:5000';
 
-  // 1. Fetch category metadata & summary stats
-  const fetchCategoryDetails = useCallback(async () => {
+  // 1. Fetch category metadata & summary stats (optionally filtered by month)
+  const fetchCategoryDetails = useCallback(async (month: string) => {
     setLoadingHeader(true);
     try {
       const typeQuery = tabParam === 'income' ? 'income' : 'expense';
-      const res = await fetch(`${getApiUrl()}/api/v1/categories/${categoryId}/details?type=${typeQuery}`, {
-        credentials: 'include',
-      });
+      const monthQuery = month ? `&month=${month}` : '';
+      const res = await fetch(
+        `${getApiUrl()}/api/v1/categories/${categoryId}/details?type=${typeQuery}${monthQuery}`,
+        { credentials: 'include' }
+      );
       const json = await res.json();
       if (res.ok && json.success) {
         setCategory(json.data.category);
         setStats(json.data.stats);
+        setStatsMonthLabel(json.data.monthLabel || '');
       } else {
         setCategory(null);
         setStats(null);
+        setStatsMonthLabel('');
       }
     } catch {
       setCategory(null);
       setStats(null);
+      setStatsMonthLabel('');
     } finally {
       setLoadingHeader(false);
     }
   }, [categoryId, tabParam]);
 
-  // 2. Fetch all-time transactions for this category (paginated: 20 per batch)
+  // 2. Fetch transactions for this category (paginated: 20 per batch, filtered by month)
   const fetchTransactions = useCallback(
-    async (targetPage: number, append = false) => {
+    async (targetPage: number, month: string, append = false) => {
       if (append) setLoadingMore(true);
       else setLoadingTxs(true);
 
       try {
         const typeQuery = tabParam === 'income' ? 'income' : 'expense';
+        const monthQuery = month ? `&month=${month}` : '';
         const res = await fetch(
-          `${getApiUrl()}/api/v1/categories/${categoryId}/transactions?page=${targetPage}&limit=20&type=${typeQuery}`,
+          `${getApiUrl()}/api/v1/categories/${categoryId}/transactions?page=${targetPage}&limit=20&type=${typeQuery}${monthQuery}`,
           { credentials: 'include' }
         );
         const json = await res.json();
@@ -152,14 +170,26 @@ export default function CategoryDetailsPage() {
   );
 
   useEffect(() => {
-    fetchCategoryDetails();
-    fetchTransactions(1, false);
-  }, [fetchCategoryDetails, fetchTransactions]);
+    fetchCategoryDetails(selectedMonth);
+    fetchTransactions(1, selectedMonth, false);
+  }, [fetchCategoryDetails, fetchTransactions, selectedMonth]);
+
+  // Synchronize with URL search params when month filter changes
+  const handleMonthChange = (monthVal: string) => {
+    setSelectedMonth(monthVal);
+    const p = new URLSearchParams(window.location.search);
+    if (monthVal) {
+      p.set('month', monthVal);
+    } else {
+      p.delete('month');
+    }
+    router.replace(`/category-wise/${categoryId}?${p.toString()}`);
+  };
 
   // Listen for real-time transaction updates
   useDataSync(() => {
-    fetchCategoryDetails();
-    fetchTransactions(1, false);
+    fetchCategoryDetails(selectedMonth);
+    fetchTransactions(1, selectedMonth, false);
   }, ['transactions', 'all']);
 
   const isIncome = category?.type === 'income' || tabParam === 'income';
@@ -169,7 +199,7 @@ export default function CategoryDetailsPage() {
       {/* Back button */}
       <div>
         <Link
-          href={`/category-wise?tab=${tabParam}`}
+          href={`/category-wise?tab=${tabParam}${selectedMonth ? `&month=${selectedMonth}` : ''}`}
           className="inline-flex items-center gap-1.5 text-xs font-medium text-muted-foreground hover:text-foreground transition-colors group mb-2"
         >
           <ArrowLeft className="h-3.5 w-3.5 group-hover:-translate-x-0.5 transition-transform" />
@@ -221,7 +251,7 @@ export default function CategoryDetailsPage() {
                   )}
                 </div>
                 <p className="text-xs text-muted-foreground mt-1">
-                  All-time activity • {stats?.transactionCount || totalCount}{' '}
+                  {selectedMonth ? (statsMonthLabel || selectedMonth) : 'All-time'} activity • {stats?.transactionCount || totalCount}{' '}
                   {(stats?.transactionCount || totalCount) === 1 ? 'transaction' : 'transactions'}{' '}
                   recorded
                 </p>
@@ -231,7 +261,7 @@ export default function CategoryDetailsPage() {
             {/* Total Spending / Income Pill */}
             <div className="flex flex-col sm:items-end justify-center bg-muted/30 border border-border/60 rounded-xl p-4">
               <span className="text-[11px] font-semibold uppercase tracking-wider text-muted-foreground">
-                {isIncome ? 'Total Received' : 'Total Net Spent'}
+                {selectedMonth ? (statsMonthLabel || selectedMonth) : 'All-Time'} {isIncome ? 'Total Received' : 'Total Net Spent'}
               </span>
               <span
                 className={`text-2xl font-bold tracking-tight ${
@@ -242,29 +272,86 @@ export default function CategoryDetailsPage() {
                 {formatCurrency(stats?.totalAmount || 0)}
               </span>
 
-              {!isIncome && stats?.refundAmount && stats.refundAmount > 0 && (
+              {!isIncome && stats?.refundAmount && stats.refundAmount > 0 ? (
                 <div className="text-[11px] text-muted-foreground flex items-center gap-2 mt-1">
                   <span>Gross: {formatCurrency(stats.grossAmount || 0)}</span>
                   <span className="text-emerald-500 font-medium">
                     ({formatCurrency(stats.refundAmount)} refunded)
                   </span>
                 </div>
-              )}
+              ) : null}
             </div>
           </div>
         </Card>
       ) : null}
 
-      {/* Transactions List Section */}
-      <div className="space-y-3">
-        <div className="flex items-center justify-between">
-          <h2 className="text-base font-semibold text-foreground flex items-center gap-2">
+      {/* Transactions List Section with Month/Year Filter */}
+      <div className="space-y-4">
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 border-b border-border/60 pb-3">
+          <div className="flex items-center gap-2">
             <Layers className="h-4 w-4 text-primary" />
-            All-Time Transactions
-          </h2>
-          <span className="text-xs text-muted-foreground font-medium">
-            {totalCount} {totalCount === 1 ? 'entry' : 'entries'} • Newest first
-          </span>
+            <h2 className="text-base font-semibold text-foreground">
+              {selectedMonth ? `${statsMonthLabel || selectedMonth} Transactions` : 'All-Time Transactions'}
+            </h2>
+            <Badge variant="secondary" className="text-[11px] font-mono">
+              {totalCount} {totalCount === 1 ? 'entry' : 'entries'}
+            </Badge>
+          </div>
+
+          {/* Month/Year Filter Controls */}
+          <div className="flex flex-wrap items-center gap-2">
+            {/* Quick All-Time / Current Month Pills */}
+            <div className="flex items-center gap-1 bg-muted/60 p-0.5 rounded-lg border border-border/60">
+              <Button
+                type="button"
+                variant={!selectedMonth ? 'secondary' : 'ghost'}
+                size="sm"
+                onClick={() => handleMonthChange('')}
+                className={`h-7 px-2.5 text-xs font-medium rounded-md ${
+                  !selectedMonth ? 'bg-card text-foreground shadow-xs' : 'text-muted-foreground hover:text-foreground'
+                }`}
+              >
+                All Time
+              </Button>
+              <Button
+                type="button"
+                variant={selectedMonth === new Date().toISOString().slice(0, 7) ? 'secondary' : 'ghost'}
+                size="sm"
+                onClick={() => handleMonthChange(new Date().toISOString().slice(0, 7))}
+                className={`h-7 px-2.5 text-xs font-medium rounded-md ${
+                  selectedMonth === new Date().toISOString().slice(0, 7)
+                    ? 'bg-card text-foreground shadow-xs'
+                    : 'text-muted-foreground hover:text-foreground'
+                }`}
+              >
+                This Month
+              </Button>
+            </div>
+
+            {/* MonthYearPicker */}
+            <div className="w-[150px]">
+              <MonthYearPicker
+                value={selectedMonth}
+                onChange={handleMonthChange}
+                placeholder="All Time"
+                className="h-8 text-xs font-medium"
+              />
+            </div>
+
+            {/* Reset Button */}
+            {selectedMonth && (
+              <Button
+                variant="ghost"
+                size="sm"
+                onClick={() => handleMonthChange('')}
+                className="h-8 px-2 text-xs text-muted-foreground hover:text-foreground gap-1"
+                title="Reset to All-Time"
+              >
+                <RotateCcw className="h-3.5 w-3.5" />
+                <span className="hidden sm:inline">Reset</span>
+              </Button>
+            )}
+          </div>
         </div>
 
         {loadingTxs ? (
@@ -282,10 +369,27 @@ export default function CategoryDetailsPage() {
         ) : transactions.length === 0 ? (
           <Card className="p-12 text-center border-dashed border-border bg-card/40">
             <Receipt className="h-10 w-10 text-muted-foreground mx-auto mb-2 opacity-50" />
-            <h4 className="text-sm font-semibold text-foreground">No Transactions Found</h4>
+            <h4 className="text-sm font-semibold text-foreground">
+              {selectedMonth
+                ? `No Transactions in ${statsMonthLabel || selectedMonth}`
+                : 'No Transactions Found'}
+            </h4>
             <p className="text-xs text-muted-foreground mt-0.5">
-              No transactions have been recorded under this category yet.
+              {selectedMonth
+                ? `No transactions recorded under this category for ${statsMonthLabel || selectedMonth}.`
+                : 'No transactions have been recorded under this category yet.'}
             </p>
+            {selectedMonth && (
+              <Button
+                variant="outline"
+                size="sm"
+                onClick={() => handleMonthChange('')}
+                className="mt-3 text-xs gap-1.5"
+              >
+                <RotateCcw className="h-3 w-3" />
+                View All-Time
+              </Button>
+            )}
           </Card>
         ) : (
           <div className="space-y-2">
@@ -383,7 +487,7 @@ export default function CategoryDetailsPage() {
                 <Button
                   variant="outline"
                   size="sm"
-                  onClick={() => fetchTransactions(page + 1, true)}
+                  onClick={() => fetchTransactions(page + 1, selectedMonth, true)}
                   disabled={loadingMore}
                   className="rounded-xl px-6 text-xs font-medium"
                 >

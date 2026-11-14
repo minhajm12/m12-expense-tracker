@@ -15,6 +15,11 @@ import {
   getUpcomingTasks,
   getCompletedTasks,
   getTodoSummary,
+  getGroceryList,
+  addGroceryItem,
+  toggleGroceryItem,
+  deleteGroceryItem,
+  clearGroceryList,
 } from '../controllers/todo';
 import { authenticate } from '../middleware/auth';
 import { asyncHandler } from '../middleware/async-handler';
@@ -28,6 +33,14 @@ todoRouter.get('/summary', asyncHandler(getTodoSummary));
 todoRouter.get('/my-day', asyncHandler(getMyDayTasks));
 todoRouter.get('/upcoming', asyncHandler(getUpcomingTasks));
 todoRouter.get('/completed', asyncHandler(getCompletedTasks));
+
+// Grocery List endpoints
+todoRouter.get('/grocery', asyncHandler(getGroceryList));
+todoRouter.post('/grocery/items', asyncHandler(addGroceryItem));
+todoRouter.patch('/grocery/items/:id/toggle', asyncHandler(toggleGroceryItem));
+todoRouter.delete('/grocery/items/:id', asyncHandler(deleteGroceryItem));
+todoRouter.delete('/grocery/clear', asyncHandler(clearGroceryList));
+todoRouter.post('/grocery/clear-all', asyncHandler(clearGroceryList));
 
 // Lists endpoints
 todoRouter.get('/lists', asyncHandler(listTodoLists));

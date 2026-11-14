@@ -1,5 +1,5 @@
 import { Request, Response } from 'express';
-import mongoose from 'express';
+import mongoose from 'mongoose';
 import { TodoList } from '../models/TodoList';
 import { TodoTask } from '../models/TodoTask';
 import { TodoTaskCompletion } from '../models/TodoTaskCompletion';
@@ -1022,3 +1022,177 @@ export async function getTodoSummary(req: Request, res: Response) {
     },
   });
 }
+
+// ==========================================
+// GROCERY LIST CONTROLLERS
+// ==========================================
+
+async function getOrCreateUserGroceryList(userId: string) {
+  let list = await TodoList.findOne({
+    userId,
+    name: 'Grocery List',
+  });
+  if (!list) {
+    list = await TodoList.create({
+      userId,
+      name: 'Grocery List',
+      description: 'Manage your grocery shopping items',
+      icon: 'shopping-basket',
+      color: 'emerald',
+      listType: 'checklist',
+      position: 0,
+    });
+  }
+  return list;
+}
+
+export async function getGroceryList(req: Request, res: Response) {
+  const userId = req.user!.id;
+  const groceryList = await getOrCreateUserGroceryList(userId);
+
+  const tasks = await TodoTask.find({
+    userId,
+    listId: groceryList._id,
+    isActive: true,
+  })
+    .sort({ isCompleted: 1, createdAt: -1 })
+    .lean();
+
+  const items = tasks.map((task) => ({
+    id: task._id.toString(),
+    name: task.title,
+    quantity: task.description ? task.description : undefined,
+    isPurchased: Boolean(task.isCompleted),
+    purchasedAt: task.completedAt ? task.completedAt.toISOString() : null,
+    createdAt: task.createdAt.toISOString(),
+    updatedAt: task.updatedAt.toISOString(),
+  }));
+
+  const totalCount = items.length;
+  const purchasedCount = items.filter((i) => i.isPurchased).length;
+  const pendingCount = totalCount - purchasedCount;
+
+  return res.status(200).json({
+    success: true,
+    data: {
+      list: {
+        id: groceryList._id.toString(),
+        name: groceryList.name,
+        listType: groceryList.listType,
+        totalCount,
+        pendingCount,
+        purchasedCount,
+      },
+      items,
+      totalCount,
+      pendingCount,
+      purchasedCount,
+    },
+  });
+}
+
+export async function addGroceryItem(req: Request, res: Response) {
+  const userId = req.user!.id;
+  const { name, quantity } = req.body;
+
+  if (!name || typeof name !== 'string' || !name.trim()) {
+    return res.status(400).json({
+      success: false,
+      error: { code: 'VALIDATION_ERROR', message: 'Item name is required' },
+    });
+  }
+
+  const groceryList = await getOrCreateUserGroceryList(userId);
+
+  const task = await TodoTask.create({
+    userId,
+    listId: groceryList._id,
+    title: name.trim(),
+    description: quantity && typeof quantity === 'string' ? quantity.trim() : '',
+    priority: 'none',
+    taskType: 'one_time',
+    recurrence: 'none',
+    recurrenceDays: [],
+    isActive: true,
+    isCompleted: false,
+    position: 0,
+  });
+
+  return res.status(201).json({
+    success: true,
+    data: {
+      id: task._id.toString(),
+      name: task.title,
+      quantity: task.description ? task.description : undefined,
+      isPurchased: false,
+      purchasedAt: null,
+      createdAt: task.createdAt.toISOString(),
+      updatedAt: task.updatedAt.toISOString(),
+    },
+  });
+}
+
+export async function toggleGroceryItem(req: Request, res: Response) {
+  const userId = req.user!.id;
+  const { id } = req.params;
+  const { isPurchased } = req.body;
+
+  const task = await TodoTask.findOne({ _id: id, userId });
+  if (!task) {
+    return res.status(404).json({
+      success: false,
+      error: { code: 'NOT_FOUND', message: 'Grocery item not found' },
+    });
+  }
+
+  const nextPurchased = typeof isPurchased === 'boolean' ? isPurchased : !task.isCompleted;
+  task.isCompleted = nextPurchased;
+  task.completedAt = nextPurchased ? new Date() : null;
+  await task.save();
+
+  return res.status(200).json({
+    success: true,
+    data: {
+      id: task._id.toString(),
+      name: task.title,
+      quantity: task.description ? task.description : undefined,
+      isPurchased: task.isCompleted,
+      purchasedAt: task.completedAt ? task.completedAt.toISOString() : null,
+      createdAt: task.createdAt.toISOString(),
+      updatedAt: task.updatedAt.toISOString(),
+    },
+  });
+}
+
+export async function deleteGroceryItem(req: Request, res: Response) {
+  const userId = req.user!.id;
+  const { id } = req.params;
+
+  const task = await TodoTask.findOneAndDelete({ _id: id, userId });
+  if (!task) {
+    return res.status(404).json({
+      success: false,
+      error: { code: 'NOT_FOUND', message: 'Grocery item not found' },
+    });
+  }
+
+  return res.status(200).json({
+    success: true,
+    message: 'Grocery item removed successfully',
+  });
+}
+
+export async function clearGroceryList(req: Request, res: Response) {
+  const userId = req.user!.id;
+  const groceryList = await TodoList.findOne({ userId, name: 'Grocery List' });
+
+  if (groceryList) {
+    await TodoTask.deleteMany({ userId, listId: groceryList._id });
+  }
+
+  return res.status(200).json({
+    success: true,
+    message: 'Grocery list cleared successfully',
+  });
+}
+

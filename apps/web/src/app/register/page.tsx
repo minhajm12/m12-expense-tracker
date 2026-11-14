@@ -41,6 +41,7 @@ import {
   Repeat,
   Percent,
   TrendingUp,
+  ShoppingBasket,
   Info,
 } from 'lucide-react';
 import {
@@ -122,6 +123,12 @@ const MODULE_DEFINITIONS: {
     title: 'Investments',
     description: 'Track mutual funds, stocks, gold, and external chit funds.',
     icon: TrendingUp,
+  },
+  {
+    key: 'groceryList',
+    title: 'Grocery List',
+    description: 'Manage grocery items and track purchased items.',
+    icon: ShoppingBasket,
   },
 ];
 

@@ -9,6 +9,7 @@ export interface IUserPreferences {
   notifyDueDates: boolean;
   notifyBudgetAlerts: boolean;
   incomeCategories?: string[];
+  expenseCategories?: string[];
 }
 
 export interface IModulePreferences {
@@ -20,6 +21,7 @@ export interface IModulePreferences {
   creditCards: boolean;
   chitFund: boolean;
   investment: boolean;
+  groceryList?: boolean;
 }
 
 export interface IUser extends Document {
@@ -74,6 +76,10 @@ const UserPreferencesSchema = new Schema<IUserPreferences>(
       type: [String],
       default: ['Salary', 'Freelance income'],
     },
+    expenseCategories: {
+      type: [String],
+      default: [],
+    },
   },
   { _id: false }
 );
@@ -109,6 +115,10 @@ const ModulePreferencesSchema = new Schema<IModulePreferences>(
       default: true,
     },
     investment: {
+      type: Boolean,
+      default: true,
+    },
+    groceryList: {
       type: Boolean,
       default: true,
     },
@@ -227,6 +237,7 @@ const UserSchema = new Schema<IUser>(
         creditCards: true,
         chitFund: true,
         investment: true,
+        groceryList: true,
       }),
     },
   },

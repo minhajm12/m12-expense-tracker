@@ -73,6 +73,11 @@ const ROUTE_MODULE_MAP: Record<string, ModuleConfig> = {
     name: 'Investment Management',
     description: 'Track capital investments, external chits, and portfolio growth.',
   },
+  '/grocery-list': {
+    key: 'groceryList',
+    name: 'Grocery List',
+    description: 'Manage grocery items, checklists, and purchased items.',
+  },
 };
 
 export function ModuleGuard({ children }: { children: React.ReactNode }) {

@@ -61,6 +61,7 @@ export const getModulePreferences = async (req: Request, res: Response): Promise
     creditCards: true,
     chitFund: true,
     investment: true,
+    groceryList: true,
   };
 
   sendSuccess(res, {
@@ -73,6 +74,7 @@ export const getModulePreferences = async (req: Request, res: Response): Promise
     creditCards: prefs.creditCards !== false,
     chitFund: prefs.chitFund !== false,
     investment: prefs.investment !== false,
+    groceryList: prefs.groceryList !== false,
   });
 };
 
@@ -97,6 +99,7 @@ export const updateModulePreferences = async (req: Request, res: Response): Prom
       creditCards: true,
       chitFund: true,
       investment: true,
+      groceryList: true,
     };
   }
 
@@ -124,6 +127,9 @@ export const updateModulePreferences = async (req: Request, res: Response): Prom
   if (validated.investment !== undefined) {
     user.modulePreferences.investment = validated.investment;
   }
+  if (validated.groceryList !== undefined) {
+    user.modulePreferences.groceryList = validated.groceryList;
+  }
 
   await user.save();
 
@@ -137,6 +143,7 @@ export const updateModulePreferences = async (req: Request, res: Response): Prom
     creditCards: user.modulePreferences.creditCards,
     chitFund: user.modulePreferences.chitFund,
     investment: user.modulePreferences.investment,
+    groceryList: user.modulePreferences.groceryList,
   }, 'Module preferences updated successfully');
 };
 

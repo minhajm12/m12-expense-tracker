@@ -8,6 +8,8 @@ import {
   getMonthlyExpensesSummary,
   getAvailableIncomeCategories,
   updateConfiguredIncomeCategories,
+  getAvailableExpenseCategories,
+  updateConfiguredExpenseCategories,
 } from '../services/reports';
 import { TransactionStatus, TransactionType, getStartOfDay, getEndOfDay } from '@finora/shared';
 import { getCycleKey } from './recurring';
@@ -146,6 +148,35 @@ export const updateIncomeCategories = async (
     const userId = new mongoose.Types.ObjectId(req.user!._id);
     const categories = Array.isArray(req.body.categories) ? req.body.categories : [];
     const updated = await updateConfiguredIncomeCategories(userId, categories);
+    res.status(200).json({ success: true, data: { configuredCategories: updated } });
+  } catch (err) {
+    next(err);
+  }
+};
+
+export const getExpenseCategories = async (
+  req: Request,
+  res: Response,
+  next: NextFunction
+): Promise<void> => {
+  try {
+    const userId = new mongoose.Types.ObjectId(req.user!._id);
+    const data = await getAvailableExpenseCategories(userId);
+    res.status(200).json({ success: true, data });
+  } catch (err) {
+    next(err);
+  }
+};
+
+export const updateExpenseCategories = async (
+  req: Request,
+  res: Response,
+  next: NextFunction
+): Promise<void> => {
+  try {
+    const userId = new mongoose.Types.ObjectId(req.user!._id);
+    const categories = Array.isArray(req.body.categories) ? req.body.categories : [];
+    const updated = await updateConfiguredExpenseCategories(userId, categories);
     res.status(200).json({ success: true, data: { configuredCategories: updated } });
   } catch (err) {
     next(err);

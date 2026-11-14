@@ -4,7 +4,48 @@ import { Category, ensureUserCategories, SYSTEM_PROTECTED_CATEGORIES } from '../
 import { Transaction } from '../models/Transaction';
 import { User } from '../models/User';
 import { sendSuccess, sendError, AppError } from '../utils/api-response';
-import { TransactionType, TransactionStatus, fromCents, toCents, safeSubtract } from '@finora/shared';
+import {
+  TransactionType,
+  TransactionStatus,
+  fromCents,
+  toCents,
+  safeSubtract,
+  getStartOfDay,
+  getEndOfDay,
+} from '@finora/shared';
+
+/**
+ * Safely parse a month query parameter (e.g. '2026-11' or undefined/'all')
+ * into start/end of day timestamps in Asia/Kolkata timezone.
+ */
+function parseMonthQuery(monthParam: any): {
+  startDate?: Date;
+  endDate?: Date;
+  monthKey?: string;
+  monthLabel?: string;
+} {
+  if (typeof monthParam !== 'string' || !/^\d{4}-\d{2}$/.test(monthParam)) {
+    return {};
+  }
+  const [yStr, mStr] = monthParam.split('-');
+  const year = parseInt(yStr, 10);
+  const month = parseInt(mStr, 10);
+  if (isNaN(year) || isNaN(month) || month < 1 || month > 12) {
+    return {};
+  }
+
+  const firstDay = new Date(Date.UTC(year, month - 1, 1, 12, 0, 0));
+  const lastDay = new Date(Date.UTC(year, month, 0, 12, 0, 0));
+  const startDate = getStartOfDay(firstDay, 'Asia/Kolkata');
+  const endDate = getEndOfDay(lastDay, 'Asia/Kolkata');
+  const monthLabel = firstDay.toLocaleDateString('en-IN', {
+    month: 'long',
+    year: 'numeric',
+    timeZone: 'Asia/Kolkata',
+  });
+
+  return { startDate, endDate, monthKey: monthParam, monthLabel };
+}
 
 /**
  * GET /api/v1/categories
@@ -221,12 +262,15 @@ export const deleteCategory = async (req: Request, res: Response): Promise<void>
 
 /**
  * GET /api/v1/categories/analytics
- * Returns all-time category-wise totals, transaction counts, and percentages.
+ * Returns category-wise totals, transaction counts, and percentages.
+ * Supports optional `month=YYYY-MM` filtering (defaults to all-time if omitted or invalid).
  */
 export const getCategoryWiseAnalytics = async (req: Request, res: Response): Promise<void> => {
   const userId = new mongoose.Types.ObjectId(req.user!._id);
   const typeParam = typeof req.query.type === 'string' ? req.query.type.toLowerCase() : 'expense';
   const type = typeParam === 'income' ? 'income' : 'expense';
+  const { startDate, endDate, monthKey, monthLabel } = parseMonthQuery(req.query.month);
+  const dateFilter = startDate && endDate ? { date: { $gte: startDate, $lte: endDate } } : {};
 
   // Ensure user categories exist
   await ensureUserCategories(userId);
@@ -262,21 +306,25 @@ export const getCategoryWiseAnalytics = async (req: Request, res: Response): Pro
   let uncategorizedRefundCents = 0;
 
   if (type === 'expense') {
-    // 1. Find all completed expense transactions for this user
+    // 1. Find completed expense transactions for this user (with optional month range)
     const expenseTxs = await Transaction.find({
       userId,
       type: TransactionType.EXPENSE,
       status: TransactionStatus.COMPLETED,
+      ...dateFilter,
     });
 
-    // 2. Find all eligible linked refunds
-    const linkedRefunds = await Transaction.find({
-      userId,
-      type: TransactionType.INCOME,
-      category: 'Refunds received',
-      originalExpenseId: { $exists: true, $ne: null },
-      status: TransactionStatus.COMPLETED,
-    });
+    // 2. Find all eligible linked refunds for these expenses
+    const expenseIds = expenseTxs.map((t) => t._id);
+    const linkedRefunds = expenseIds.length > 0
+      ? await Transaction.find({
+          userId,
+          type: TransactionType.INCOME,
+          category: 'Refunds received',
+          originalExpenseId: { $in: expenseIds },
+          status: TransactionStatus.COMPLETED,
+        })
+      : [];
 
     const refundByExpenseId = new Map<string, number>();
     for (const r of linkedRefunds) {
@@ -362,8 +410,8 @@ export const getCategoryWiseAnalytics = async (req: Request, res: Response): Pro
       }
     }
 
-    // Default sorting: highest net spending first
-    cards.sort((a, b) => b.totalAmount - a.totalAmount);
+    // Default sorting: highest net spending first, then alphabetical
+    cards.sort((a, b) => b.totalAmount - a.totalAmount || a.name.localeCompare(b.name));
 
     let uncategorizedData = null;
     if (uncategorizedCount > 0) {
@@ -391,6 +439,8 @@ export const getCategoryWiseAnalytics = async (req: Request, res: Response): Pro
 
     sendSuccess(res, {
       type: 'expense',
+      month: monthKey || 'all',
+      monthLabel: monthLabel || 'All Time',
       categories: cards,
       uncategorized: uncategorizedData,
       totalAmount: fromCents(grandTotalNetCents),
@@ -400,12 +450,13 @@ export const getCategoryWiseAnalytics = async (req: Request, res: Response): Pro
     });
   } else {
     // Income type
-    // 1. Find all completed income transactions (strictly exclude 'Refunds received')
+    // 1. Find completed income transactions (strictly exclude 'Refunds received', with optional month range)
     const incomeTxs = await Transaction.find({
       userId,
       type: TransactionType.INCOME,
       category: { $ne: 'Refunds received' },
       status: TransactionStatus.COMPLETED,
+      ...dateFilter,
     });
 
     for (const tx of incomeTxs) {
@@ -462,8 +513,8 @@ export const getCategoryWiseAnalytics = async (req: Request, res: Response): Pro
       }
     }
 
-    // Default sort: highest received amount first
-    cards.sort((a, b) => b.totalAmount - a.totalAmount);
+    // Default sort: highest received amount first, then alphabetical
+    cards.sort((a, b) => b.totalAmount - a.totalAmount || a.name.localeCompare(b.name));
 
     let uncategorizedData = null;
     if (uncategorizedCount > 0) {
@@ -487,6 +538,8 @@ export const getCategoryWiseAnalytics = async (req: Request, res: Response): Pro
 
     sendSuccess(res, {
       type: 'income',
+      month: monthKey || 'all',
+      monthLabel: monthLabel || 'All Time',
       categories: cards,
       uncategorized: uncategorizedData,
       totalAmount: fromCents(grandTotalCents),
@@ -497,12 +550,14 @@ export const getCategoryWiseAnalytics = async (req: Request, res: Response): Pro
 
 /**
  * GET /api/v1/categories/:id/details
- * Retrieve category header statistics and metadata.
+ * Retrieve category header statistics and metadata, optionally filtered by month=YYYY-MM.
  */
 export const getCategoryDetails = async (req: Request, res: Response): Promise<void> => {
   const userId = new mongoose.Types.ObjectId(req.user!._id);
   const { id } = req.params;
   const typeParam = typeof req.query.type === 'string' ? req.query.type.toLowerCase() : undefined;
+  const { startDate, endDate, monthKey, monthLabel } = parseMonthQuery(req.query.month);
+  const dateFilter = startDate && endDate ? { date: { $gte: startDate, $lte: endDate } } : {};
 
   if (id === 'uncategorized') {
     const type = typeParam === 'income' ? 'income' : 'expense';
@@ -511,6 +566,7 @@ export const getCategoryDetails = async (req: Request, res: Response): Promise<v
       userId,
       type: type === 'income' ? TransactionType.INCOME : TransactionType.EXPENSE,
       status: TransactionStatus.COMPLETED,
+      ...dateFilter,
       $or: [
         { category: 'Uncategorized' },
         { category: null },
@@ -569,6 +625,8 @@ export const getCategoryDetails = async (req: Request, res: Response): Promise<v
         isEnabled: true,
         isProtected: true,
       },
+      month: monthKey || 'all',
+      monthLabel: monthLabel || 'All Time',
       stats: {
         totalAmount: fromCents(totalCents),
         grossAmount: fromCents(grossCents),
@@ -594,6 +652,7 @@ export const getCategoryDetails = async (req: Request, res: Response): Promise<v
     userId,
     type: category.type === 'income' ? TransactionType.INCOME : TransactionType.EXPENSE,
     status: TransactionStatus.COMPLETED,
+    ...dateFilter,
     $or: [{ categoryId: category._id }, { category: category.name }],
   };
 
@@ -634,6 +693,8 @@ export const getCategoryDetails = async (req: Request, res: Response): Promise<v
 
   sendSuccess(res, {
     category: category.toJSON(),
+    month: monthKey || 'all',
+    monthLabel: monthLabel || 'All Time',
     stats: {
       totalAmount: fromCents(totalCents),
       grossAmount: fromCents(grossCents),
@@ -645,7 +706,8 @@ export const getCategoryDetails = async (req: Request, res: Response): Promise<v
 
 /**
  * GET /api/v1/categories/:id/transactions
- * Retrieve all transactions belonging to a category (all-time, newest first, paginated).
+ * Retrieve transactions belonging to a category (newest first, paginated).
+ * Supports optional `month=YYYY-MM`, `search`, and `sort=asc|desc` query parameters.
  */
 export const getCategoryTransactions = async (req: Request, res: Response): Promise<void> => {
   const userId = new mongoose.Types.ObjectId(req.user!._id);
@@ -653,6 +715,11 @@ export const getCategoryTransactions = async (req: Request, res: Response): Prom
   const page = Math.max(1, parseInt(req.query.page as string, 10) || 1);
   const limit = Math.min(100, Math.max(1, parseInt(req.query.limit as string, 10) || 20));
   const skip = (page - 1) * limit;
+  const searchQuery = typeof req.query.search === 'string' && req.query.search.trim() ? req.query.search.trim() : undefined;
+  const sortDirection = req.query.sort === 'asc' ? 1 : -1;
+
+  const { startDate, endDate, monthKey, monthLabel } = parseMonthQuery(req.query.month);
+  const dateFilter = startDate && endDate ? { date: { $gte: startDate, $lte: endDate } } : {};
 
   let txFilter: Record<string, any>;
   let categoryType = 'expense';
@@ -665,6 +732,7 @@ export const getCategoryTransactions = async (req: Request, res: Response): Prom
       userId,
       type: categoryType === 'income' ? TransactionType.INCOME : TransactionType.EXPENSE,
       status: TransactionStatus.COMPLETED,
+      ...dateFilter,
       $or: [
         { category: 'Uncategorized' },
         { category: null },
@@ -689,8 +757,13 @@ export const getCategoryTransactions = async (req: Request, res: Response): Prom
       userId,
       type: category.type === 'income' ? TransactionType.INCOME : TransactionType.EXPENSE,
       status: TransactionStatus.COMPLETED,
+      ...dateFilter,
       $or: [{ categoryId: category._id }, { category: category.name }],
     };
+  }
+
+  if (searchQuery) {
+    txFilter.description = { $regex: searchQuery, $options: 'i' };
   }
 
   const [total, transactions] = await Promise.all([
@@ -698,7 +771,7 @@ export const getCategoryTransactions = async (req: Request, res: Response): Prom
     Transaction.find(txFilter)
       .populate('accountId', 'accountName bankName')
       .populate('creditCardId', 'cardName bankName last4Digits')
-      .sort({ date: -1, createdAt: -1 })
+      .sort({ date: sortDirection, createdAt: sortDirection })
       .skip(skip)
       .limit(limit),
   ]);
@@ -737,6 +810,8 @@ export const getCategoryTransactions = async (req: Request, res: Response): Prom
 
   sendSuccess(res, {
     transactions: txList,
+    month: monthKey || 'all',
+    monthLabel: monthLabel || 'All Time',
     pagination: {
       total,
       page,
