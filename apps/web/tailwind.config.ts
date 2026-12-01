@@ -8,11 +8,21 @@ const config: Config = {
     './src/app/**/*.{js,ts,jsx,tsx,mdx}',
   ],
   theme: {
+    screens: {
+      xsm: '380px',
+      sm: '640px',
+      md: '768px',
+      lg: '1025px',
+      xl: '1371px',
+      mc: '1440px',
+      '2xl': '1600px',
+      '3xl': '2100px',
+    },
     container: {
       center: true,
       padding: '2rem',
       screens: {
-        '2xl': '1400px',
+        '2xl': '1600px',
       },
     },
     extend: {

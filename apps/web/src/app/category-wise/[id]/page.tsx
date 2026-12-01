@@ -23,8 +23,9 @@ import {
   TrendingDown,
   TrendingUp,
   Receipt,
+  Minus,
 } from 'lucide-react';
-import { formatCurrency } from '@finora/shared';
+import { formatCurrency, CategoryMonthlyComparison } from '@finora/shared';
 import { useDataSync } from '@/lib/data-sync';
 
 function formatDate(dateStr: string) {
@@ -90,6 +91,7 @@ export default function CategoryDetailsPage() {
   const [statsMonthLabel, setStatsMonthLabel] = useState<string>('');
   const [category, setCategory] = useState<CategoryDetailsCategory | null>(null);
   const [stats, setStats] = useState<CategoryDetailsStats | null>(null);
+  const [monthlyComparison, setMonthlyComparison] = useState<CategoryMonthlyComparison | null>(null);
   const [loadingHeader, setLoadingHeader] = useState(true);
 
   const [transactions, setTransactions] = useState<CategoryTransactionItem[]>([]);
@@ -124,15 +126,18 @@ export default function CategoryDetailsPage() {
         setCategory(json.data.category);
         setStats(json.data.stats);
         setStatsMonthLabel(json.data.monthLabel || '');
+        setMonthlyComparison(json.data.monthlyComparison || null);
       } else {
         setCategory(null);
         setStats(null);
         setStatsMonthLabel('');
+        setMonthlyComparison(null);
       }
     } catch {
       setCategory(null);
       setStats(null);
       setStatsMonthLabel('');
+      setMonthlyComparison(null);
     } finally {
       setLoadingHeader(false);
     }
@@ -284,6 +289,110 @@ export default function CategoryDetailsPage() {
           </div>
         </Card>
       ) : null}
+
+      {/* Monthly Comparison (Calendar Current Month vs Previous Month - Independent of Filter) */}
+      {monthlyComparison && (
+        <Card className="bg-card border-border/80 p-4 sm:p-5 rounded-2xl shadow-xs">
+          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 pb-3 mb-4 border-b border-border/50">
+            <div className="flex items-center gap-2">
+              <Sparkles className="h-4 w-4 text-purple-400" />
+              <h3 className="text-sm font-semibold text-foreground">
+                Monthly {isIncome ? 'Income' : 'Spending'} Comparison
+              </h3>
+              <Badge variant="outline" className="text-[10px] py-0 border-purple-500/30 text-purple-400">
+                Independent of filters
+              </Badge>
+            </div>
+            <span className="text-[11px] text-muted-foreground">
+              {monthlyComparison.previousMonthLabel} vs {monthlyComparison.currentMonthLabel}
+            </span>
+          </div>
+
+          <div className="grid grid-cols-1 xsm:grid-cols-2 md:grid-cols-4 gap-2.5 sm:gap-3">
+            {/* Previous Month */}
+            <div className="p-3 rounded-xl bg-muted/40 border border-border/50 space-y-1">
+              <span className="text-[11px] text-muted-foreground font-medium flex items-center gap-1.5">
+                <Calendar className="h-3 w-3" />
+                {monthlyComparison.previousMonthLabel}
+              </span>
+              <div className="font-mono text-base font-bold text-foreground">
+                {formatCurrency(monthlyComparison.previousMonthAmount)}
+              </div>
+            </div>
+
+            {/* Current Month */}
+            <div className="p-3 rounded-xl bg-purple-500/[0.04] border border-purple-500/20 space-y-1">
+              <span className="text-[11px] text-purple-400 font-medium flex items-center gap-1.5">
+                <Calendar className="h-3 w-3" />
+                {monthlyComparison.currentMonthLabel}
+              </span>
+              <div className="font-mono text-base font-bold text-purple-300">
+                {formatCurrency(monthlyComparison.currentMonthAmount)}
+              </div>
+            </div>
+
+            {/* Difference */}
+            <div className="p-3 rounded-xl bg-muted/40 border border-border/50 space-y-1">
+              <span className="text-[11px] text-muted-foreground font-medium">Difference</span>
+              <div
+                className={`font-mono text-base font-bold ${
+                  monthlyComparison.difference > 0
+                    ? isIncome
+                      ? 'text-emerald-500'
+                      : 'text-rose-500'
+                    : monthlyComparison.difference < 0
+                    ? isIncome
+                      ? 'text-rose-500'
+                      : 'text-emerald-500'
+                    : 'text-muted-foreground'
+                }`}
+              >
+                {monthlyComparison.difference > 0 ? '+' : ''}
+                {formatCurrency(monthlyComparison.difference)}
+              </div>
+            </div>
+
+            {/* Change / Trend */}
+            <div className="p-3 rounded-xl bg-muted/40 border border-border/50 space-y-1">
+              <span className="text-[11px] text-muted-foreground font-medium">Monthly Trend</span>
+              <div className="flex items-center gap-1.5">
+                {monthlyComparison.isNew ? (
+                  <Badge className="bg-purple-600/20 text-purple-400 border border-purple-500/30 text-xs px-2 py-0.5">
+                    {isIncome ? 'New Income' : 'New Spending'}
+                  </Badge>
+                ) : monthlyComparison.trend === 'increase' ? (
+                  <span
+                    className={`inline-flex items-center gap-1 text-xs font-semibold px-2 py-0.5 rounded-md ${
+                      isIncome
+                        ? 'bg-emerald-500/10 text-emerald-400 border border-emerald-500/20'
+                        : 'bg-rose-500/10 text-rose-400 border border-rose-500/20'
+                    }`}
+                  >
+                    <TrendingUp className="h-3 w-3" />
+                    +{monthlyComparison.percentageChange}%
+                  </span>
+                ) : monthlyComparison.trend === 'decrease' ? (
+                  <span
+                    className={`inline-flex items-center gap-1 text-xs font-semibold px-2 py-0.5 rounded-md ${
+                      isIncome
+                        ? 'bg-rose-500/10 text-rose-400 border border-rose-500/20'
+                        : 'bg-emerald-500/10 text-emerald-400 border border-emerald-500/20'
+                    }`}
+                  >
+                    <TrendingDown className="h-3 w-3" />
+                    {monthlyComparison.percentageChange}%
+                  </span>
+                ) : (
+                  <span className="inline-flex items-center gap-1 text-xs font-semibold px-2 py-0.5 rounded-md bg-muted text-muted-foreground border border-border">
+                    <Minus className="h-3 w-3" />
+                    0.0%
+                  </span>
+                )}
+              </div>
+            </div>
+          </div>
+        </Card>
+      )}
 
       {/* Transactions List Section with Month/Year Filter */}
       <div className="space-y-4">

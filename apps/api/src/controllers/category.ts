@@ -12,6 +12,8 @@ import {
   safeSubtract,
   getStartOfDay,
   getEndOfDay,
+  getLocalDateParts,
+  CategoryMonthlyComparison,
 } from '@finora/shared';
 
 /**
@@ -549,6 +551,164 @@ export const getCategoryWiseAnalytics = async (req: Request, res: Response): Pro
 };
 
 /**
+ * Authoritatively computes previous calendar month vs current calendar month metrics for a category.
+ * Always compares previous calendar month vs current calendar month in Asia/Kolkata timezone,
+ * completely independent of any user-selected transaction filter period.
+ */
+async function computeCategoryComparison(
+  userId: mongoose.Types.ObjectId,
+  categoryId: mongoose.Types.ObjectId | null,
+  categoryName: string,
+  type: 'expense' | 'income'
+): Promise<CategoryMonthlyComparison> {
+  const now = new Date();
+  const curLocalDate = getLocalDateParts(now, 'Asia/Kolkata');
+  const curYear = curLocalDate.year;
+  const curMonth = curLocalDate.month;
+
+  const curFirstDay = new Date(Date.UTC(curYear, curMonth - 1, 1, 12, 0, 0));
+  const curLastDay = new Date(Date.UTC(curYear, curMonth, 0, 12, 0, 0));
+  const curStart = getStartOfDay(curFirstDay, 'Asia/Kolkata');
+  const curEnd = getEndOfDay(curLastDay, 'Asia/Kolkata');
+  const curMonthKey = `${curYear}-${String(curMonth).padStart(2, '0')}`;
+  const curMonthLabel = curFirstDay.toLocaleDateString('en-IN', {
+    month: 'long',
+    year: 'numeric',
+    timeZone: 'Asia/Kolkata',
+  });
+
+  const prevYear = curMonth === 1 ? curYear - 1 : curYear;
+  const prevMonth = curMonth === 1 ? 12 : curMonth - 1;
+  const prevFirstDay = new Date(Date.UTC(prevYear, prevMonth - 1, 1, 12, 0, 0));
+  const prevLastDay = new Date(Date.UTC(prevYear, prevMonth, 0, 12, 0, 0));
+  const prevStart = getStartOfDay(prevFirstDay, 'Asia/Kolkata');
+  const prevEnd = getEndOfDay(prevLastDay, 'Asia/Kolkata');
+  const prevMonthKey = `${prevYear}-${String(prevMonth).padStart(2, '0')}`;
+  const prevMonthLabel = prevFirstDay.toLocaleDateString('en-IN', {
+    month: 'long',
+    year: 'numeric',
+    timeZone: 'Asia/Kolkata',
+  });
+
+  const baseMatcher: any = {
+    userId,
+    status: TransactionStatus.COMPLETED,
+    type: type === 'income' ? TransactionType.INCOME : TransactionType.EXPENSE,
+  };
+
+  if (categoryId) {
+    baseMatcher.$or = [{ categoryId }, { category: categoryName }];
+  } else {
+    baseMatcher.$or = [
+      { category: 'Uncategorized' },
+      { category: null },
+      { category: '' },
+      { categoryId: null },
+    ];
+  }
+
+  if (type === 'income') {
+    if (!categoryId) {
+      baseMatcher.category = { $ne: 'Refunds received', $in: ['Uncategorized', null, ''] };
+    } else {
+      baseMatcher.category = { $ne: 'Refunds received' };
+    }
+  }
+
+  // Fetch current month and previous month transactions in parallel
+  const [curTxs, prevTxs] = await Promise.all([
+    Transaction.find({ ...baseMatcher, date: { $gte: curStart, $lte: curEnd } }),
+    Transaction.find({ ...baseMatcher, date: { $gte: prevStart, $lte: prevEnd } }),
+  ]);
+
+  let curNetCents = 0;
+  let prevNetCents = 0;
+
+  if (type === 'expense') {
+    const curTxIds = curTxs.map((t) => t._id);
+    const prevTxIds = prevTxs.map((t) => t._id);
+
+    const [curRefunds, prevRefunds] = await Promise.all([
+      Transaction.find({
+        userId,
+        type: TransactionType.INCOME,
+        category: 'Refunds received',
+        originalExpenseId: { $in: curTxIds },
+        status: TransactionStatus.COMPLETED,
+      }),
+      Transaction.find({
+        userId,
+        type: TransactionType.INCOME,
+        category: 'Refunds received',
+        originalExpenseId: { $in: prevTxIds },
+        status: TransactionStatus.COMPLETED,
+      }),
+    ]);
+
+    const curRefundMap = new Map<string, number>();
+    for (const r of curRefunds) {
+      if (r.originalExpenseId) {
+        const k = r.originalExpenseId.toString();
+        curRefundMap.set(k, (curRefundMap.get(k) || 0) + toCents(r.amount));
+      }
+    }
+
+    const prevRefundMap = new Map<string, number>();
+    for (const r of prevRefunds) {
+      if (r.originalExpenseId) {
+        const k = r.originalExpenseId.toString();
+        prevRefundMap.set(k, (prevRefundMap.get(k) || 0) + toCents(r.amount));
+      }
+    }
+
+    for (const t of curTxs) {
+      const amt = toCents(t.amount);
+      const ref = curRefundMap.get(t._id.toString()) || 0;
+      curNetCents += Math.max(0, amt - ref);
+    }
+
+    for (const t of prevTxs) {
+      const amt = toCents(t.amount);
+      const ref = prevRefundMap.get(t._id.toString()) || 0;
+      prevNetCents += Math.max(0, amt - ref);
+    }
+  } else {
+    for (const t of curTxs) curNetCents += toCents(t.amount);
+    for (const t of prevTxs) prevNetCents += toCents(t.amount);
+  }
+
+  const currentMonthAmount = fromCents(curNetCents);
+  const previousMonthAmount = fromCents(prevNetCents);
+  const difference = safeSubtract(currentMonthAmount, previousMonthAmount);
+  const percentageChange =
+    previousMonthAmount > 0
+      ? Math.round(((currentMonthAmount - previousMonthAmount) / previousMonthAmount) * 1000) / 10
+      : null;
+  const isNew = previousMonthAmount === 0 && currentMonthAmount > 0;
+  let trend: 'increase' | 'decrease' | 'neutral' | 'new' = 'neutral';
+  if (isNew) {
+    trend = 'new';
+  } else if (currentMonthAmount > previousMonthAmount) {
+    trend = 'increase';
+  } else if (currentMonthAmount < previousMonthAmount) {
+    trend = 'decrease';
+  }
+
+  return {
+    previousMonthKey: prevMonthKey,
+    previousMonthLabel: prevMonthLabel,
+    previousMonthAmount,
+    currentMonthKey: curMonthKey,
+    currentMonthLabel: curMonthLabel,
+    currentMonthAmount,
+    difference,
+    percentageChange,
+    isNew,
+    trend,
+  };
+}
+
+/**
  * GET /api/v1/categories/:id/details
  * Retrieve category header statistics and metadata, optionally filtered by month=YYYY-MM.
  */
@@ -614,6 +774,13 @@ export const getCategoryDetails = async (req: Request, res: Response): Promise<v
       }
     }
 
+    const monthlyComparison = await computeCategoryComparison(
+      userId,
+      null,
+      'Uncategorized',
+      type
+    );
+
     sendSuccess(res, {
       category: {
         id: 'uncategorized',
@@ -633,6 +800,7 @@ export const getCategoryDetails = async (req: Request, res: Response): Promise<v
         refundAmount: fromCents(refundCents),
         transactionCount: txs.length,
       },
+      monthlyComparison,
     });
     return;
   }
@@ -691,6 +859,13 @@ export const getCategoryDetails = async (req: Request, res: Response): Promise<v
     }
   }
 
+  const monthlyComparison = await computeCategoryComparison(
+    userId,
+    category._id,
+    category.name,
+    category.type as 'expense' | 'income'
+  );
+
   sendSuccess(res, {
     category: category.toJSON(),
     month: monthKey || 'all',
@@ -701,6 +876,7 @@ export const getCategoryDetails = async (req: Request, res: Response): Promise<v
       refundAmount: fromCents(refundCents),
       transactionCount: txs.length,
     },
+    monthlyComparison,
   });
 };
 

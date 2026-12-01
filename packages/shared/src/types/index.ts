@@ -1026,6 +1026,12 @@ export interface MonthlyExpensesReportData {
     isConfigured: boolean;
     icon?: string;
     color?: string;
+    previousAmount?: number;
+    prevTransactionCount?: number;
+    difference?: number;
+    percentageChange?: number | null;
+    isNewSpending?: boolean;
+    trend?: 'increase' | 'decrease' | 'neutral' | 'new';
   }>;
   transactionCount: number;
   highestCategory: {
@@ -1044,6 +1050,7 @@ export interface MonthlyExpensesReportData {
   allTransactions?: MonthlyExpenseTransaction[];
   previousMonthComparison?: {
     previousMonth: string;
+    previousMonthLabel?: string;
     previousTotal: number;
     changeAmount: number;
     changePercentage: number | null;
@@ -1057,6 +1064,12 @@ export interface MonthlyIncomeCategoryBreakdown {
   transactionCount: number;
   percentage: number;
   isConfigured: boolean;
+  previousAmount?: number;
+  prevTransactionCount?: number;
+  difference?: number;
+  percentageChange?: number | null;
+  isNewIncome?: boolean;
+  trend?: 'increase' | 'decrease' | 'neutral' | 'new';
   transactions?: Array<{
     id: string;
     title: string;
@@ -1083,6 +1096,7 @@ export interface MonthlyIncomeReportData {
   categoryBreakdown: MonthlyIncomeCategoryBreakdown[];
   previousMonthComparison?: {
     previousMonth: string;
+    previousMonthLabel?: string;
     previousTotal: number;
     changeAmount: number;
     changePercentage: number | null;
@@ -1119,6 +1133,19 @@ export interface MonthlyIncomeReportData {
     merchantOrRecipient?: string;
     isPastRecorded?: boolean;
   }>;
+}
+
+export interface CategoryMonthlyComparison {
+  previousMonthKey: string;
+  previousMonthLabel: string;
+  previousMonthAmount: number;
+  currentMonthKey: string;
+  currentMonthLabel: string;
+  currentMonthAmount: number;
+  difference: number;
+  percentageChange: number | null;
+  isNew: boolean;
+  trend: 'increase' | 'decrease' | 'neutral' | 'new';
 }
 
 // Refund & Cashback Types

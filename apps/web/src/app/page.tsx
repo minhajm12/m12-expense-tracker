@@ -364,8 +364,8 @@ export default function DashboardPage() {
         </div>
 
         {/* Date Filter Pills */}
-        <div className="flex items-center gap-2">
-          <div className="inline-flex rounded-lg bg-muted p-1 text-xs font-medium">
+        <div className="flex items-center gap-2 flex-wrap sm:flex-nowrap max-w-full">
+          <div className="inline-flex rounded-lg bg-muted p-1 text-xs font-medium overflow-x-auto max-w-full">
             {[
               { id: 'today', label: 'Today' },
               { id: 'this-month', label: 'This Month' },

@@ -29,6 +29,10 @@ import {
   Sliders,
   Check,
   Search,
+  Sparkles,
+  Minus,
+  Eye,
+  Trash2,
 } from 'lucide-react';
 import {
   formatCurrency,
@@ -92,6 +96,64 @@ export default function ExpensesPage() {
   const [savingCategories, setSavingCategories] = useState<boolean>(false);
   const [loadingCategories, setLoadingCategories] = useState<boolean>(false);
   const [categorySearch, setCategorySearch] = useState<string>('');
+
+  // Category Transactions Modal State (Task 2)
+  const [modalCategory, setModalCategory] = useState<any | null>(null);
+  const [isCategoryModalOpen, setIsCategoryModalOpen] = useState(false);
+  const [modalMonthTab, setModalMonthTab] = useState<'current' | 'previous'>('current');
+  const [prevMonthTransactions, setPrevMonthTransactions] = useState<MonthlyExpenseTransaction[]>([]);
+  const [loadingPrevMonthTx, setLoadingPrevMonthTx] = useState(false);
+  const [deletingTxId, setDeletingTxId] = useState<string | null>(null);
+
+  const openCategoryModal = async (cat: any) => {
+    setModalCategory(cat);
+    setModalMonthTab('current');
+    setIsCategoryModalOpen(true);
+
+    if (data?.previousMonthComparison?.previousMonth) {
+      setLoadingPrevMonthTx(true);
+      try {
+        const prevKey = data.previousMonthComparison.previousMonth;
+        const res = await authFetch(
+          `${getApiUrl()}/api/v1/transactions?category=${encodeURIComponent(cat.category)}&month=${prevKey}&type=expense&limit=100`
+        );
+        if (res.ok) {
+          const json = await res.json();
+          if (json.success) {
+            setPrevMonthTransactions(json.data || []);
+          }
+        }
+      } catch {
+        // silent fallback
+      } finally {
+        setLoadingPrevMonthTx(false);
+      }
+    }
+  };
+
+  const handleDeleteTransactionFromModal = async (txId: string) => {
+    if (!window.confirm('Are you sure you want to delete this expense transaction?')) return;
+    setDeletingTxId(txId);
+    try {
+      const res = await authFetch(`${getApiUrl()}/api/v1/transactions/${txId}`, {
+        method: 'DELETE',
+      });
+      if (res.ok) {
+        toast.success('Transaction deleted');
+        if (modalMonthTab === 'previous') {
+          setPrevMonthTransactions((prev) => prev.filter((t) => t.id !== txId && (t as any)._id !== txId));
+        }
+        await fetchExpensesReport(true);
+      } else {
+        const errJson = await res.json().catch(() => ({}));
+        toast.error(errJson.error?.message || 'Failed to delete transaction');
+      }
+    } catch {
+      toast.error('Network error deleting transaction');
+    } finally {
+      setDeletingTxId(null);
+    }
+  };
 
   // Month navigation helpers
   const handlePrevMonth = () => {
@@ -159,13 +221,23 @@ export default function ExpensesPage() {
     return data.allTransactions.filter((tx) => tx.category === selectedCategory);
   }, [data, selectedCategory]);
 
-  // Only display categories with genuine positive spending (>= ₹1.00 and transactionCount > 0)
-  // Sorted descending by amount, then alphabetically by category
+  // Only display categories with genuine positive spending (>= ₹1.00 in either current or previous month)
+  // Sorted descending by current month amount, then previous month amount, then category name
   const displayedActualCategories = useMemo(() => {
     if (!data?.actualExpenseCategories) return [];
     return [...data.actualExpenseCategories]
-      .filter((c) => c.transactionCount > 0 && c.amount > 0)
-      .sort((a, b) => b.amount - a.amount || a.category.localeCompare(b.category));
+      .filter(
+        (c) =>
+          (c.transactionCount > 0 && c.amount > 0) ||
+          ((c.prevTransactionCount || 0) > 0 && (c.previousAmount || 0) > 0)
+      )
+      .sort((a, b) => {
+        const curDiff = b.amount - a.amount;
+        if (curDiff !== 0) return curDiff;
+        const prevDiff = (b.previousAmount || 0) - (a.previousAmount || 0);
+        if (prevDiff !== 0) return prevDiff;
+        return a.category.localeCompare(b.category);
+      });
   }, [data?.actualExpenseCategories]);
 
   // Open Active Expense Categories configuration modal
@@ -556,51 +628,85 @@ export default function ExpensesPage() {
             </div>
           ) : (
             <div className="space-y-3">
-              <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 lg:grid-cols-4 gap-3">
+              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 2xl:grid-cols-5 gap-3">
                 {displayedActualCategories.map((cat, idx) => {
-                  const isSelected = selectedCategory === cat.category;
                   const catColor = cat.color || EXPENSE_CHART_COLORS[idx % EXPENSE_CHART_COLORS.length];
                   return (
                     <div
                       key={cat.category}
-                      onClick={() => setSelectedCategory(isSelected ? null : cat.category)}
-                      className={`p-3 rounded-lg border transition-all cursor-pointer flex flex-col justify-between gap-2 min-w-0 ${
-                        isSelected
-                          ? 'border-rose-500 bg-[#CC0000]/5 ring-1 ring-rose-500'
-                          : 'border-border bg-muted/20 hover:bg-muted/40'
-                      }`}
+                      onClick={() => openCategoryModal(cat)}
+                      className="p-3.5 rounded-xl border border-border bg-card/60 hover:bg-muted/40 hover:border-primary/40 transition-all cursor-pointer flex flex-col justify-between gap-2.5 min-w-0 shadow-sm group"
+                      title="Click to view category transactions"
                     >
+                      {/* Category Header */}
                       <div className="flex items-center justify-between text-xs gap-2">
                         <div className="flex items-center gap-2 min-w-0">
                           <div
-                            className="w-2.5 h-2.5 rounded-full shrink-0"
+                            className="w-2.5 h-2.5 rounded-full shrink-0 ring-1 ring-background"
                             style={{ backgroundColor: catColor }}
                           />
-                          <span className="font-semibold text-foreground truncate">{cat.category}</span>
+                          <span className="font-semibold text-foreground truncate group-hover:text-primary transition-colors">
+                            {cat.category}
+                          </span>
                         </div>
-                        <Badge variant="secondary" className="text-[10px] px-1.5 py-0 shrink-0">
+                        <Badge variant="secondary" className="text-[10px] px-1.5 py-0 shrink-0 font-mono">
                           {cat.transactionCount} txn{cat.transactionCount !== 1 ? 's' : ''}
                         </Badge>
                       </div>
 
-                      <div className="space-y-1">
-                        <div className="flex items-baseline justify-between">
-                          <span className="text-[11px] text-muted-foreground">Actual Spent</span>
-                          <span className={`font-mono text-sm font-bold ${cat.amount > 0 ? 'text-foreground' : 'text-muted-foreground'}`}>
+                      {/* Previous vs Current Month Row */}
+                      <div className="grid grid-cols-2 gap-2 pt-1 border-t border-border/40 text-xs">
+                        <div>
+                          <span className="text-[10px] text-muted-foreground block truncate">
+                            {data?.previousMonthComparison?.previousMonthLabel || 'Prev Month'}
+                          </span>
+                          <span className="font-mono text-xs font-semibold text-muted-foreground block mt-0.5">
+                            {formatCurrency(cat.previousAmount || 0)}
+                          </span>
+                        </div>
+                        <div className="text-right">
+                          <span className="text-[10px] text-muted-foreground block truncate">
+                            {data?.monthLabel || 'Current Month'}
+                          </span>
+                          <span className={`font-mono text-sm font-bold block mt-0.5 ${cat.amount > 0 ? 'text-foreground' : 'text-muted-foreground'}`}>
                             {formatCurrency(cat.amount)}
                           </span>
                         </div>
-                        {Boolean(cat.refundAmount && cat.refundAmount > 0) && (
-                          <div className="text-[10px] text-emerald-600 dark:text-emerald-400 font-medium text-right">
-                            Refunds: -{formatCurrency(cat.refundAmount || 0)}
-                          </div>
+                      </div>
+
+                      {/* Comparison Difference & Indicator */}
+                      <div className="flex items-center justify-between pt-1 border-t border-border/30 text-[11px]">
+                        <span className="text-muted-foreground text-[10px]">Difference</span>
+                        {cat.isNewSpending ? (
+                          <Badge
+                            variant="outline"
+                            className="text-[10px] px-1.5 py-0 font-medium border-purple-500/40 text-purple-400 bg-purple-500/10 flex items-center gap-1"
+                          >
+                            <Sparkles className="h-2.5 w-2.5" />
+                            New Spending
+                          </Badge>
+                        ) : cat.trend === 'increase' ? (
+                          <span className="font-mono font-semibold text-rose-500 flex items-center gap-1 text-[11px]">
+                            <TrendingUp className="h-3 w-3" />
+                            +{formatCurrency(cat.difference || 0)} {cat.percentageChange !== null ? `(+${cat.percentageChange}%)` : ''}
+                          </span>
+                        ) : cat.trend === 'decrease' ? (
+                          <span className="font-mono font-semibold text-emerald-500 flex items-center gap-1 text-[11px]">
+                            <TrendingDown className="h-3 w-3" />
+                            -{formatCurrency(Math.abs(cat.difference || 0))} {cat.percentageChange !== null ? `(${cat.percentageChange}%)` : ''}
+                          </span>
+                        ) : (
+                          <span className="font-mono text-muted-foreground flex items-center gap-1 text-[11px]">
+                            <Minus className="h-3 w-3" />
+                            ₹0.00 (0%)
+                          </span>
                         )}
-                        <div className="h-1.5 w-full bg-[#CC0000]/15 rounded-full overflow-hidden mt-1">
-                          <div
-                            className="h-full bg-rose-600 dark:bg-[#CC0000] rounded-full transition-all duration-300"
-                            style={{ width: `${Math.min(100, Math.max(cat.amount > 0 ? 3 : 0, cat.percentage || 0))}%` }}
-                          />
-                        </div>
+                      </div>
+
+                      {/* Click hint footer */}
+                      <div className="text-[10px] text-muted-foreground/60 flex items-center justify-between pt-0.5 border-t border-border/20">
+                        <span>Click for transactions</span>
+                        <ChevronRight className="h-3 w-3 group-hover:translate-x-0.5 transition-transform" />
                       </div>
                     </div>
                   );
@@ -1182,6 +1288,227 @@ export default function ExpensesPage() {
                 )}
               </Button>
             </div>
+          </div>
+        </DialogContent>
+      </Dialog>
+
+      {/* Category Transactions Comparison Modal (Task 2) */}
+      <Dialog open={isCategoryModalOpen} onOpenChange={setIsCategoryModalOpen}>
+        <DialogContent className="max-w-2xl max-h-[85vh] flex flex-col p-0 overflow-hidden">
+          <DialogHeader className="p-4 sm:p-5 border-b border-border/80 shrink-0">
+            <div className="flex items-center gap-3">
+              <div
+                className="w-4 h-4 rounded-full shrink-0"
+                style={{ backgroundColor: modalCategory?.color || '#f97316' }}
+              />
+              <div>
+                <DialogTitle className="text-base sm:text-lg font-bold flex items-center gap-2 text-foreground">
+                  {modalCategory?.category} Expenses
+                </DialogTitle>
+                <DialogDescription className="text-xs text-muted-foreground mt-0.5">
+                  Monthly breakdown & transactions for {modalCategory?.category}
+                </DialogDescription>
+              </div>
+            </div>
+          </DialogHeader>
+
+          {/* Monthly Comparison KPI Banner */}
+          <div className="p-4 sm:p-5 bg-muted/20 border-b border-border/60 shrink-0">
+            <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 text-xs">
+              <div className="p-2.5 rounded-lg border border-border/60 bg-card">
+                <span className="text-[10px] text-muted-foreground uppercase tracking-wider block truncate">
+                  {data?.previousMonthComparison?.previousMonthLabel || 'Prev Month'}
+                </span>
+                <span className="font-mono text-sm sm:text-base font-bold text-muted-foreground block mt-0.5">
+                  {formatCurrency(modalCategory?.previousAmount || 0)}
+                </span>
+                <span className="text-[10px] text-muted-foreground block mt-0.5">
+                  {modalCategory?.prevTransactionCount || 0} txn{modalCategory?.prevTransactionCount !== 1 ? 's' : ''}
+                </span>
+              </div>
+
+              <div className="p-2.5 rounded-lg border border-border/60 bg-card">
+                <span className="text-[10px] text-muted-foreground uppercase tracking-wider block truncate">
+                  {data?.monthLabel || 'Current Month'}
+                </span>
+                <span className="font-mono text-sm sm:text-base font-bold text-foreground block mt-0.5">
+                  {formatCurrency(modalCategory?.amount || 0)}
+                </span>
+                <span className="text-[10px] text-muted-foreground block mt-0.5">
+                  {modalCategory?.transactionCount || 0} txn{modalCategory?.transactionCount !== 1 ? 's' : ''}
+                </span>
+              </div>
+
+              <div className="p-2.5 rounded-lg border border-border/60 bg-card">
+                <span className="text-[10px] text-muted-foreground uppercase tracking-wider block">Difference</span>
+                <span
+                  className={`font-mono text-sm sm:text-base font-bold block mt-0.5 ${
+                    (modalCategory?.difference || 0) > 0
+                      ? 'text-rose-500'
+                      : (modalCategory?.difference || 0) < 0
+                      ? 'text-emerald-500'
+                      : 'text-muted-foreground'
+                  }`}
+                >
+                  {(modalCategory?.difference || 0) >= 0 ? '+' : ''}
+                  {formatCurrency(modalCategory?.difference || 0)}
+                </span>
+                <span className="text-[10px] text-muted-foreground block mt-0.5">
+                  vs previous month
+                </span>
+              </div>
+
+              <div className="p-2.5 rounded-lg border border-border/60 bg-card">
+                <span className="text-[10px] text-muted-foreground uppercase tracking-wider block">Change</span>
+                <div className="mt-1">
+                  {modalCategory?.isNewSpending ? (
+                    <Badge variant="outline" className="text-[10px] px-1.5 py-0 border-purple-500/40 text-purple-400 bg-purple-500/10 font-medium">
+                      New Spending
+                    </Badge>
+                  ) : modalCategory?.percentageChange !== null && modalCategory?.percentageChange !== undefined ? (
+                    <span
+                      className={`font-mono text-sm sm:text-base font-bold flex items-center gap-1 ${
+                        modalCategory.trend === 'increase'
+                          ? 'text-rose-500'
+                          : modalCategory.trend === 'decrease'
+                          ? 'text-emerald-500'
+                          : 'text-muted-foreground'
+                      }`}
+                    >
+                      {modalCategory.trend === 'increase' ? (
+                        <TrendingUp className="h-3.5 w-3.5" />
+                      ) : modalCategory.trend === 'decrease' ? (
+                        <TrendingDown className="h-3.5 w-3.5" />
+                      ) : (
+                        <Minus className="h-3.5 w-3.5" />
+                      )}
+                      {modalCategory.percentageChange >= 0 ? `+${modalCategory.percentageChange}%` : `${modalCategory.percentageChange}%`}
+                    </span>
+                  ) : (
+                    <span className="font-mono text-sm text-muted-foreground">0%</span>
+                  )}
+                </div>
+              </div>
+            </div>
+
+            {/* Month Switcher Tabs inside Modal */}
+            <div className="flex flex-col xsm:flex-row items-start xsm:items-center gap-2 mt-4 pt-3 border-t border-border/50">
+              <span className="text-xs text-muted-foreground font-medium shrink-0">View Transactions:</span>
+              <div className="flex flex-wrap items-center p-0.5 rounded-lg bg-muted border border-border text-xs w-full xsm:w-auto">
+                <button
+                  type="button"
+                  onClick={() => setModalMonthTab('current')}
+                  className={`flex-1 xsm:flex-none px-3 py-1.5 rounded-md font-semibold transition-all text-center ${
+                    modalMonthTab === 'current'
+                      ? 'bg-card text-foreground shadow-sm'
+                      : 'text-muted-foreground hover:text-foreground'
+                  }`}
+                >
+                  {data?.monthLabel || 'Current Month'} ({modalCategory?.transactionCount || 0})
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setModalMonthTab('previous')}
+                  className={`flex-1 xsm:flex-none px-3 py-1.5 rounded-md font-semibold transition-all text-center ${
+                    modalMonthTab === 'previous'
+                      ? 'bg-card text-foreground shadow-sm'
+                      : 'text-muted-foreground hover:text-foreground'
+                  }`}
+                >
+                  {data?.previousMonthComparison?.previousMonthLabel || 'Previous Month'} ({modalCategory?.prevTransactionCount || 0})
+                </button>
+              </div>
+            </div>
+          </div>
+
+          {/* Modal Transaction List (scrollable) */}
+          <div className="p-4 sm:p-5 flex-1 overflow-y-auto space-y-2.5 min-h-[160px] max-h-[400px]">
+            {modalMonthTab === 'previous' && loadingPrevMonthTx ? (
+              <div className="space-y-2">
+                <Skeleton className="h-14 w-full rounded-lg" />
+                <Skeleton className="h-14 w-full rounded-lg" />
+              </div>
+            ) : (
+              (() => {
+                const list =
+                  modalMonthTab === 'current'
+                    ? data?.allTransactions?.filter((tx) => tx.category === modalCategory?.category) || []
+                    : prevMonthTransactions;
+
+                if (list.length === 0) {
+                  return (
+                    <div className="py-8 text-center text-xs text-muted-foreground">
+                      No expense transactions recorded for {modalCategory?.category} in{' '}
+                      {modalMonthTab === 'current'
+                        ? data?.monthLabel || 'this month'
+                        : data?.previousMonthComparison?.previousMonthLabel || 'previous month'}
+                      .
+                    </div>
+                  );
+                }
+
+                return list.map((tx: any) => {
+                  const txId = tx.id || tx._id;
+                  return (
+                    <div
+                      key={txId}
+                      className="flex items-center justify-between p-3 rounded-lg border border-border bg-card/60 hover:bg-muted/40 transition-colors text-xs gap-3"
+                    >
+                      <div className="min-w-0 flex-1">
+                        <div className="flex items-center gap-2 flex-wrap">
+                          <span className="font-semibold text-foreground truncate">{tx.title}</span>
+                          {tx.isPastRecorded && (
+                            <Badge variant="outline" className="text-[10px] py-0 px-1.5 border-amber-500/40 text-amber-500 bg-amber-500/10">
+                              Past-Recorded
+                            </Badge>
+                          )}
+                        </div>
+                        <div className="flex items-center gap-2 text-[11px] text-muted-foreground mt-0.5">
+                          <span>
+                            {new Date(tx.date).toLocaleDateString('en-IN', {
+                              day: 'numeric',
+                              month: 'short',
+                              year: 'numeric',
+                            })}
+                          </span>
+                          {tx.accountName && <span>• {tx.accountName}</span>}
+                          {tx.paymentMethod && <span className="uppercase">• {tx.paymentMethod.replace('_', ' ')}</span>}
+                        </div>
+                      </div>
+
+                      <div className="flex items-center gap-3 shrink-0">
+                        <div className="text-right">
+                          <span className="font-mono font-bold text-rose-600 dark:text-[#CC0000] text-sm block">
+                            -{formatCurrency(tx.amount)}
+                          </span>
+                        </div>
+                        <div className="flex items-center gap-1">
+                          <Button
+                            variant="ghost"
+                            size="icon"
+                            className="h-7 w-7 text-muted-foreground hover:text-foreground"
+                            onClick={() => setViewingTransaction(tx)}
+                            title="View Details"
+                          >
+                            <Eye className="h-3.5 w-3.5" />
+                          </Button>
+                          <Button
+                            variant="ghost"
+                            size="icon"
+                            className="h-7 w-7 text-muted-foreground hover:text-destructive"
+                            onClick={() => handleDeleteTransactionFromModal(txId)}
+                            disabled={deletingTxId === txId}
+                            title="Delete"
+                          >
+                            <Trash2 className="h-3.5 w-3.5" />
+                          </Button>
+                        </div>
+                      </div>
+                    </div>
+                  );
+                });
+              })()
+            )}
           </div>
         </DialogContent>
       </Dialog>

@@ -163,9 +163,9 @@ export default function LendingBorrowingPage() {
 
   useDataSync(fetchData, ['lending', 'accounts', 'all']);
 
-  // Filtered Records
+  // Filtered and Deterministically Sorted Records
   const filteredRecords = useMemo(() => {
-    return records.filter((r) => {
+    const list = records.filter((r) => {
       if (activeTab === 'lending' && r.type !== LendingBorrowingType.LENDING) return false;
       if (activeTab === 'borrowing' && r.type !== LendingBorrowingType.BORROWING) return false;
 
@@ -181,6 +181,44 @@ export default function LendingBorrowingPage() {
       }
 
       return true;
+    });
+
+    // Deterministic grouping and sorting:
+    // 1. Active / Outstanding records
+    // 2. Partially Repaid records
+    // 3. Settled / Fully Repaid records (ALWAYS AT THE BOTTOM)
+    // Within active groups: nearest due date first (date descending fallback)
+    // Within settled group: most recently settled/updated first
+    return list.sort((a, b) => {
+      const getWeight = (status: string) => {
+        if (status === 'outstanding') return 1;
+        if (status === 'partially_settled') return 2;
+        if (status === 'settled') return 3;
+        return 2;
+      };
+
+      const wA = getWeight(a.status);
+      const wB = getWeight(b.status);
+
+      if (wA !== wB) {
+        return wA - wB; // settled (3) is always placed strictly after active (1) and partially settled (2)
+      }
+
+      // Within settled group: most recently updated / settled date first
+      if (wA === 3) {
+        const dateA = new Date(a.updatedAt || a.date).getTime();
+        const dateB = new Date(b.updatedAt || b.date).getTime();
+        return dateB - dateA;
+      }
+
+      // Within active/partially settled: nearest due date first
+      if (a.dueDate && b.dueDate) {
+        return new Date(a.dueDate).getTime() - new Date(b.dueDate).getTime();
+      }
+      if (a.dueDate && !b.dueDate) return -1;
+      if (!a.dueDate && b.dueDate) return 1;
+
+      return new Date(b.date).getTime() - new Date(a.date).getTime();
     });
   }, [records, activeTab, statusFilter, searchQuery]);
 
@@ -543,7 +581,7 @@ export default function LendingBorrowingPage() {
             </div>
           </CardHeader>
           <CardContent className="pt-4">
-            <div className="grid grid-cols-3 gap-3">
+            <div className="grid grid-cols-1 xsm:grid-cols-3 gap-2.5 sm:gap-3">
               <div>
                 <p className="text-[11px] uppercase tracking-wider text-muted-foreground font-semibold">Total Lent</p>
                 <p className="text-lg font-bold font-mono mt-0.5">
@@ -571,7 +609,7 @@ export default function LendingBorrowingPage() {
           <CardHeader className="pb-3 border-b border-border/60">
             <div className="flex items-center justify-between">
               <div className="flex items-center gap-2.5">
-                <div className="flex h-9 w-9 items-center justify-center rounded-xl bg-destructive/10 text-destructive border border-destructive/20">
+                <div className="flex h-9 w-9 items-center justify-center rounded-xl bg-destructive/10 text-destructive border-destructive/20">
                   <ArrowDownLeft className="h-5 w-5" />
                 </div>
                 <div>
@@ -583,7 +621,7 @@ export default function LendingBorrowingPage() {
             </div>
           </CardHeader>
           <CardContent className="pt-4">
-            <div className="grid grid-cols-3 gap-3">
+            <div className="grid grid-cols-1 xsm:grid-cols-3 gap-2.5 sm:gap-3">
               <div>
                 <p className="text-[11px] uppercase tracking-wider text-muted-foreground font-semibold">Total Borrowed</p>
                 <p className="text-lg font-bold font-mono mt-0.5">
@@ -610,11 +648,11 @@ export default function LendingBorrowingPage() {
       {/* Segmented Controls, Search, and Filters */}
       <div className="flex flex-col sm:flex-row items-stretch sm:items-center justify-between gap-3">
         {/* Type Tabs */}
-        <div className="flex items-center p-1 rounded-xl bg-muted/60 border border-border shrink-0">
+        <div className="flex items-center p-1 rounded-xl bg-muted/60 border border-border shrink-0 overflow-x-auto">
           <button
             type="button"
             onClick={() => setActiveTab('all')}
-            className={`px-3 py-1.5 rounded-lg text-xs font-semibold transition-all ${
+            className={`px-3 py-1.5 rounded-lg text-xs font-semibold transition-all shrink-0 ${
               activeTab === 'all'
                 ? 'bg-card text-foreground shadow-sm'
                 : 'text-muted-foreground hover:text-foreground'
@@ -625,7 +663,7 @@ export default function LendingBorrowingPage() {
           <button
             type="button"
             onClick={() => setActiveTab('lending')}
-            className={`px-3 py-1.5 rounded-lg text-xs font-semibold transition-all ${
+            className={`px-3 py-1.5 rounded-lg text-xs font-semibold transition-all shrink-0 ${
               activeTab === 'lending'
                 ? 'bg-card text-foreground shadow-sm'
                 : 'text-muted-foreground hover:text-foreground'
@@ -636,7 +674,7 @@ export default function LendingBorrowingPage() {
           <button
             type="button"
             onClick={() => setActiveTab('borrowing')}
-            className={`px-3 py-1.5 rounded-lg text-xs font-semibold transition-all ${
+            className={`px-3 py-1.5 rounded-lg text-xs font-semibold transition-all shrink-0 ${
               activeTab === 'borrowing'
                 ? 'bg-card text-foreground shadow-sm'
                 : 'text-muted-foreground hover:text-foreground'
@@ -704,19 +742,28 @@ export default function LendingBorrowingPage() {
             const isLend = r.type === LendingBorrowingType.LENDING;
             const isSettled = r.status === LendingBorrowingStatus.SETTLED;
             const isPartial = r.status === LendingBorrowingStatus.PARTIALLY_SETTLED;
+            const isOverdue =
+              !isSettled &&
+              Boolean(r.dueDate) &&
+              new Date(r.dueDate!).setHours(23, 59, 59, 999) < Date.now();
+            const progressPercent = Math.min(100, Math.round(((r.settledAmount || 0) / r.amount) * 100));
 
             return (
               <Card
                 key={r.id || r._id}
-                className="hover:border-primary/40 transition-all cursor-pointer overflow-hidden border-border bg-card"
+                className={`hover:border-primary/40 transition-all cursor-pointer overflow-hidden border-border bg-card ${
+                  isSettled ? 'opacity-85' : ''
+                }`}
                 onClick={() => openDetailModal(r)}
               >
                 <div className="p-4 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
                   {/* Left: Info */}
-                  <div className="flex items-start sm:items-center gap-3.5">
+                  <div className="flex items-start sm:items-center gap-3.5 flex-1 min-w-0">
                     <div
                       className={`flex h-11 w-11 shrink-0 items-center justify-center rounded-2xl border ${
-                        isLend
+                        isSettled
+                          ? 'bg-muted text-muted-foreground border-border'
+                          : isLend
                           ? 'bg-primary/10 text-primary border-primary/20'
                           : 'bg-destructive/10 text-destructive border-destructive/20'
                       }`}
@@ -724,21 +771,29 @@ export default function LendingBorrowingPage() {
                       {isLend ? <ArrowUpRight className="h-5 w-5" /> : <ArrowDownLeft className="h-5 w-5" />}
                     </div>
 
-                    <div className="space-y-1">
+                    <div className="space-y-1.5 flex-1 min-w-0">
                       <div className="flex items-center gap-2 flex-wrap">
-                        <span className="font-bold text-base text-foreground">{r.personName}</span>
-                        <Badge
-                          variant={isSettled ? 'outline' : isPartial ? 'default' : 'secondary'}
-                          className={`text-[10px] uppercase font-mono ${
-                            isSettled
-                              ? 'border-emerald-500/40 text-emerald-500 bg-emerald-500/10'
-                              : isPartial
-                              ? 'bg-amber-500/10 text-amber-500 border-amber-500/40'
-                              : 'bg-muted text-muted-foreground'
-                          }`}
-                        >
-                          {r.status.replace('_', ' ')}
-                        </Badge>
+                        <span className="font-bold text-base text-foreground truncate">{r.personName}</span>
+
+                        {/* Status Badges */}
+                        {isSettled ? (
+                          <Badge className="border-emerald-500/40 text-emerald-500 bg-emerald-500/10 text-[10px] font-mono">
+                            Settled
+                          </Badge>
+                        ) : isOverdue ? (
+                          <Badge className="border-rose-500/40 text-rose-500 bg-rose-500/10 text-[10px] font-mono animate-pulse">
+                            Overdue
+                          </Badge>
+                        ) : isPartial ? (
+                          <Badge className="bg-amber-500/10 text-amber-500 border-amber-500/40 text-[10px] font-mono">
+                            Partially Repaid
+                          </Badge>
+                        ) : (
+                          <Badge className="bg-blue-500/10 text-blue-400 border-blue-500/30 text-[10px] font-mono">
+                            Active
+                          </Badge>
+                        )}
+
                         <Badge variant="outline" className="text-[10px] font-mono text-muted-foreground">
                           {isLend ? 'Lent' : 'Borrowed'}
                         </Badge>
@@ -755,7 +810,7 @@ export default function LendingBorrowingPage() {
                           {new Date(r.date).toLocaleDateString()}
                         </span>
                         {r.dueDate && (
-                          <span className="flex items-center gap-1 font-mono">
+                          <span className={`flex items-center gap-1 font-mono ${isOverdue ? 'text-rose-400 font-semibold' : ''}`}>
                             <Clock className="h-3 w-3" />
                             Due: {new Date(r.dueDate).toLocaleDateString()}
                           </span>
@@ -775,25 +830,50 @@ export default function LendingBorrowingPage() {
                         </span>
                         {r.description && <span className="italic truncate max-w-xs">{r.description}</span>}
                       </div>
+
+                      {/* Repayment Progress Bar for partially repaid / settled records */}
+                      {(isPartial || (r.settledAmount > 0 && !isSettled)) && (
+                        <div className="pt-1 max-w-md">
+                          <div className="flex items-center justify-between text-[10px] text-muted-foreground mb-1">
+                            <span>Repayment Progress</span>
+                            <span className="font-mono font-medium text-foreground">{progressPercent}%</span>
+                          </div>
+                          <div className="h-1.5 w-full bg-muted rounded-full overflow-hidden">
+                            <div
+                              className="h-full bg-primary rounded-full transition-all duration-300"
+                              style={{ width: `${Math.max(3, progressPercent)}%` }}
+                            />
+                          </div>
+                        </div>
+                      )}
                     </div>
                   </div>
 
                   {/* Right: Amounts & Actions */}
-                  <div className="flex items-center justify-between sm:justify-end gap-5">
-                    <div className="text-right">
-                      <p className="text-sm font-semibold font-mono text-muted-foreground line-through-if-settled">
-                        Principal: {formatCurrency(r.amount, user?.currency || 'INR')}
-                      </p>
-                      <p
-                        className={`text-lg font-bold font-mono ${
-                          isSettled ? 'text-muted-foreground' : isLend ? 'text-primary' : 'text-destructive'
-                        }`}
-                      >
-                        {formatCurrency(r.outstandingAmount, user?.currency || 'INR')}
-                      </p>
-                      <p className="text-[10px] text-muted-foreground">
-                        {isSettled ? 'Fully Settled' : `Outstanding (${formatCurrency(r.settledAmount, user?.currency || 'INR')} repaid)`}
-                      </p>
+                  <div className="flex items-center justify-between sm:justify-end gap-5 shrink-0">
+                    <div className="text-right space-y-0.5">
+                      <div className="text-[11px] text-muted-foreground flex items-center justify-end gap-1.5">
+                        <span>Original:</span>
+                        <span className="font-mono font-semibold">{formatCurrency(r.amount, user?.currency || 'INR')}</span>
+                      </div>
+                      <div className="text-[11px] text-muted-foreground flex items-center justify-end gap-1.5">
+                        <span>Repaid:</span>
+                        <span className="font-mono font-medium text-emerald-500">
+                          {formatCurrency(r.settledAmount, user?.currency || 'INR')}
+                        </span>
+                      </div>
+                      <div className="flex items-baseline justify-end gap-1.5 pt-0.5">
+                        <span className="text-[11px] uppercase tracking-wider font-semibold text-muted-foreground">
+                          Remaining:
+                        </span>
+                        <span
+                          className={`text-lg font-bold font-mono ${
+                            isSettled ? 'text-muted-foreground line-through' : isLend ? 'text-primary' : 'text-destructive'
+                          }`}
+                        >
+                          {formatCurrency(r.outstandingAmount, user?.currency || 'INR')}
+                        </span>
+                      </div>
                     </div>
 
                     <div className="flex items-center gap-1.5" onClick={(e) => e.stopPropagation()}>
@@ -1515,8 +1595,25 @@ export default function LendingBorrowingPage() {
                 )}
               </div>
               <div>
-                <div className="flex items-center gap-2">
+                <div className="flex items-center gap-2 flex-wrap">
                   <DialogTitle className="text-lg">{selectedRecord?.personName}</DialogTitle>
+                  {selectedRecord?.status === LendingBorrowingStatus.SETTLED ? (
+                    <Badge className="border-emerald-500/40 text-emerald-500 bg-emerald-500/10 text-[10px] font-mono">
+                      Settled
+                    </Badge>
+                  ) : selectedRecord?.dueDate && new Date(selectedRecord.dueDate).setHours(23, 59, 59, 999) < Date.now() ? (
+                    <Badge className="border-rose-500/40 text-rose-500 bg-rose-500/10 text-[10px] font-mono animate-pulse">
+                      Overdue
+                    </Badge>
+                  ) : selectedRecord?.status === LendingBorrowingStatus.PARTIALLY_SETTLED ? (
+                    <Badge className="bg-amber-500/10 text-amber-500 border-amber-500/40 text-[10px] font-mono">
+                      Partially Repaid
+                    </Badge>
+                  ) : (
+                    <Badge className="bg-blue-500/10 text-blue-400 border-blue-500/30 text-[10px] font-mono">
+                      Active
+                    </Badge>
+                  )}
                   {selectedRecord?.isHistorical && (
                     <Badge variant="outline" className="text-[10px] font-medium border-amber-500/40 text-amber-400 bg-amber-500/10">
                       Past Lending (Pre-tracking)
@@ -1537,22 +1634,42 @@ export default function LendingBorrowingPage() {
               {/* Financial Snapshot */}
               <div className="grid grid-cols-3 gap-3 p-3.5 rounded-xl bg-muted/30 border border-border text-center">
                 <div>
-                  <p className="text-[11px] uppercase tracking-wider text-muted-foreground font-semibold">Principal</p>
+                  <p className="text-[11px] uppercase tracking-wider text-muted-foreground font-semibold">Original Amount</p>
                   <p className="text-base font-bold font-mono mt-0.5">
                     {formatCurrency(selectedRecord.amount, user?.currency || 'INR')}
                   </p>
                 </div>
                 <div>
-                  <p className="text-[11px] uppercase tracking-wider text-muted-foreground font-semibold">Settled</p>
-                  <p className="text-base font-bold font-mono mt-0.5 text-foreground/80">
+                  <p className="text-[11px] uppercase tracking-wider text-muted-foreground font-semibold">Amount Repaid</p>
+                  <p className="text-base font-bold font-mono mt-0.5 text-emerald-500">
                     {formatCurrency(selectedRecord.settledAmount, user?.currency || 'INR')}
                   </p>
                 </div>
                 <div>
-                  <p className="text-[11px] uppercase tracking-wider text-primary font-semibold">Outstanding</p>
+                  <p className="text-[11px] uppercase tracking-wider text-primary font-semibold">Remaining Balance</p>
                   <p className="text-base font-bold font-mono mt-0.5 text-primary">
                     {formatCurrency(selectedRecord.outstandingAmount, user?.currency || 'INR')}
                   </p>
+                </div>
+              </div>
+
+              {/* Repayment Progress Bar */}
+              <div className="p-3 rounded-xl bg-muted/20 border border-border space-y-1.5">
+                <div className="flex items-center justify-between text-xs">
+                  <span className="text-muted-foreground font-medium">Repayment Progress</span>
+                  <span className="font-mono font-bold text-foreground">
+                    {Math.min(100, Math.round(((selectedRecord.settledAmount || 0) / selectedRecord.amount) * 100))}%
+                  </span>
+                </div>
+                <div className="h-2 w-full bg-muted rounded-full overflow-hidden">
+                  <div
+                    className={`h-full rounded-full transition-all duration-300 ${
+                      selectedRecord.status === LendingBorrowingStatus.SETTLED ? 'bg-emerald-500' : 'bg-primary'
+                    }`}
+                    style={{
+                      width: `${Math.min(100, Math.max(selectedRecord.settledAmount > 0 ? 3 : 0, Math.round(((selectedRecord.settledAmount || 0) / selectedRecord.amount) * 100)))}%`,
+                    }}
+                  />
                 </div>
               </div>
 

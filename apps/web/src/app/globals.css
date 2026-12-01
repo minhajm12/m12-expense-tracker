@@ -5,6 +5,7 @@
 @tailwind utilities;
 
 @layer base {
+  
   :root {
     --background: 0 0% 100%;
     --foreground: 0 0% 0%;
@@ -36,6 +37,16 @@
     --ring: 15 95% 52%;
 
     --radius: 0.625rem;
+
+    /* Custom Responsive Breakpoints */
+    --breakpoint-xsm: 380px;
+    --breakpoint-sm: 640px;
+    --breakpoint-md: 768px;
+    --breakpoint-lg: 1025px;
+    --breakpoint-xl: 1371px;
+    --breakpoint-mc: 1440px;
+    --breakpoint-2xl: 1600px;
+    --breakpoint-3xl: 2100px;
   }
 
   .dark {

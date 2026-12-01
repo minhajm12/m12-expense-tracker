@@ -269,7 +269,7 @@ export default function BudgetsPage() {
 
       {/* Budgets Grid */}
       {loading ? (
-        <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">
+        <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 2xl:grid-cols-4 gap-6">
           {[1, 2, 3].map((i) => (
             <Skeleton key={i} className="h-48 w-full rounded-xl" />
           ))}
@@ -284,7 +284,7 @@ export default function BudgetsPage() {
         />
       ) : (
 
-        <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">
+        <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 2xl:grid-cols-4 gap-6">
           {budgets.map((b) => {
             const isRed = b.isExceeded || b.percentUsed >= 100;
             const isYellow = !isRed && b.isAlertTriggered;

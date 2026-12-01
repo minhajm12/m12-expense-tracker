@@ -22,6 +22,7 @@ import {
   Check,
   Coins,
   Briefcase,
+  Minus,
 } from 'lucide-react';
 import { formatCurrency, MonthlyIncomeReportData } from '@finora/shared';
 import { authFetch, getApiUrl } from '@/lib/api-client';
@@ -631,7 +632,7 @@ export default function IncomePage() {
               No income categories recorded for this month
             </p>
           ) : (
-            <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+            <div className="grid grid-cols-1 md:grid-cols-2 2xl:grid-cols-3 gap-3">
               {data.categoryBreakdown.map((cat: any, idx: number) => {
                 const isSelected = selectedCategory === cat.category;
                 const isConfigured = Boolean(cat.isConfigured);
@@ -641,7 +642,7 @@ export default function IncomePage() {
                     onClick={() =>
                       setSelectedCategory(isSelected ? null : cat.category)
                     }
-                    className={`p-3 rounded-lg border transition-all cursor-pointer flex flex-col justify-between gap-2 min-w-0 ${isSelected
+                    className={`p-3.5 rounded-xl border transition-all cursor-pointer flex flex-col justify-between gap-3 min-w-0 ${isSelected
                       ? 'border-[#05A100]/50 bg-[#05A100]/5 ring-1 ring-[#05A100]'
                       : 'border-border bg-muted/20 hover:bg-muted/40'
                       }`}
@@ -656,7 +657,7 @@ export default function IncomePage() {
                         />
                         <span className="font-semibold text-foreground truncate">{cat.category}</span>
                         {isConfigured ? (
-                          <Badge variant="outline" className="text-[10px] px-1.5 py-0 border-[#05A100] border-[#05A100]/30 text-[#05A100] dark:text-[#05A100] shrink-0 font-medium">
+                          <Badge variant="outline" className="text-[10px] px-1.5 py-0 border-[#05A100]/30 text-[#05A100] dark:text-[#05A100] shrink-0 font-medium">
                             Active Income
                           </Badge>
                         ) : (
@@ -664,13 +665,62 @@ export default function IncomePage() {
                             Other Inflow
                           </Badge>
                         )}
-                        <Badge variant="secondary" className="text-[10px] px-1.5 py-0 shrink-0">
+                        <Badge variant="secondary" className="text-[10px] px-1.5 py-0 shrink-0 font-mono">
                           {cat.transactionCount} txn{cat.transactionCount !== 1 ? 's' : ''}
                         </Badge>
                       </div>
-                      <span className="font-mono font-bold text-foreground shrink-0">
+                      <span className="font-mono font-bold text-base text-foreground shrink-0">
                         {formatCurrency(cat.amount)}
                       </span>
+                    </div>
+
+                    {/* Comparison row: Previous month vs Current, Difference & Percentage Change */}
+                    <div className="grid grid-cols-2 sm:grid-cols-3 gap-2 text-xs pt-1.5 border-t border-border/50">
+                      <div>
+                        <span className="text-[10px] text-muted-foreground block truncate">
+                          Prev ({data?.previousMonthComparison?.previousMonthLabel || 'Prev Month'}):
+                        </span>
+                        <span className="font-mono text-xs font-medium text-muted-foreground">
+                          {formatCurrency(cat.previousAmount || 0)}
+                        </span>
+                      </div>
+
+                      <div>
+                        <span className="text-[10px] text-muted-foreground block truncate">Difference:</span>
+                        <span className={`font-mono text-xs font-semibold ${
+                          (cat.difference || 0) > 0
+                            ? 'text-emerald-500'
+                            : (cat.difference || 0) < 0
+                            ? 'text-rose-500'
+                            : 'text-muted-foreground'
+                        }`}>
+                          {(cat.difference || 0) > 0 ? '+' : ''}
+                          {formatCurrency(cat.difference || 0)}
+                        </span>
+                      </div>
+
+                      <div className="col-span-2 sm:col-span-1 flex items-center justify-start sm:justify-end">
+                        {cat.isNewIncome ? (
+                          <Badge className="bg-[#05A100]/20 text-[#05A100] border border-[#05A100]/30 text-[10px] px-1.5 py-0">
+                            New Income
+                          </Badge>
+                        ) : cat.trend === 'increase' ? (
+                          <span className="inline-flex items-center gap-1 text-[11px] font-semibold text-emerald-400 bg-emerald-500/10 border border-emerald-500/20 px-1.5 py-0.5 rounded">
+                            <TrendingUp className="h-3 w-3" />
+                            +{cat.percentageChange}%
+                          </span>
+                        ) : cat.trend === 'decrease' ? (
+                          <span className="inline-flex items-center gap-1 text-[11px] font-semibold text-rose-400 bg-rose-500/10 border border-rose-500/20 px-1.5 py-0.5 rounded">
+                            <TrendingDown className="h-3 w-3" />
+                            {cat.percentageChange}%
+                          </span>
+                        ) : (
+                          <span className="inline-flex items-center gap-1 text-[11px] font-semibold text-muted-foreground bg-muted border border-border px-1.5 py-0.5 rounded">
+                            <Minus className="h-3 w-3" />
+                            0.0%
+                          </span>
+                        )}
+                      </div>
                     </div>
 
                     {/* Progress Bar of Income Share (Green palette) */}

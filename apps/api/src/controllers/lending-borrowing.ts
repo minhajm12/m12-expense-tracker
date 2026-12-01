@@ -27,12 +27,18 @@ const populateBankAccountNames = async (
 
   return records.map((record) => {
     const r = typeof record.toJSON === 'function' ? record.toJSON() : { ...record };
+    if (!r.id && r._id) {
+      r.id = r._id.toString();
+    }
     if (r.bankAccountId) {
       r.bankAccountName = map.get(r.bankAccountId.toString()) || 'Unknown Account';
     }
     if (Array.isArray(r.repayments)) {
       r.repayments = r.repayments.map((rep: any) => {
-        const repObj = { ...rep };
+        const repObj = typeof rep.toJSON === 'function' ? rep.toJSON() : { ...rep };
+        if (!repObj.id && repObj._id) {
+          repObj.id = repObj._id.toString();
+        }
         if (repObj.bankAccountId) {
           repObj.bankAccountName = map.get(repObj.bankAccountId.toString()) || 'Unknown Account';
         }
@@ -128,19 +134,45 @@ export const listLendingBorrowing = async (req: Request, res: Response): Promise
     }
   }
 
+  // Status priority for deterministic ordering:
+  // 1: outstanding (Active)
+  // 2: partially_settled (Partially Repaid)
+  // 3: settled (Fully Repaid / Settled - always at the bottom)
+  const pipeline: any[] = [
+    { $match: filter },
+    {
+      $addFields: {
+        statusWeight: {
+          $switch: {
+            branches: [
+              { case: { $eq: ['$status', LendingBorrowingStatus.OUTSTANDING] }, then: 1 },
+              { case: { $eq: ['$status', LendingBorrowingStatus.PARTIALLY_SETTLED] }, then: 2 },
+            ],
+            default: 3, // Settled records are always 3 (bottom)
+          },
+        },
+      },
+    },
+  ];
+
   const sortDirection = sortOrder === 'asc' ? 1 : -1;
-  const sortObj: any = {};
+  const sortStage: any = { statusWeight: 1 };
   if (sortBy === 'amount') {
-    sortObj.amount = sortDirection;
+    sortStage.amount = sortDirection;
   } else if (sortBy === 'outstandingAmount') {
-    sortObj.outstandingAmount = sortDirection;
+    sortStage.outstandingAmount = sortDirection;
   } else if (sortBy === 'personName') {
-    sortObj.personName = sortDirection;
+    sortStage.personName = sortDirection;
+  } else if (sortBy === 'date') {
+    sortStage.date = sortDirection;
   } else {
-    sortObj.date = sortDirection;
+    // Default sorting within status groups:
+    // Nearest due date first, then date descending
+    sortStage.dueDate = 1;
+    sortStage.date = -1;
   }
 
-  let recordsQuery = LendingBorrowing.find(filter).sort(sortObj);
+  pipeline.push({ $sort: sortStage });
 
   const total = await LendingBorrowing.countDocuments(filter);
 
@@ -148,10 +180,11 @@ export const listLendingBorrowing = async (req: Request, res: Response): Promise
   let limitNum = limit ? parseInt(limit as string, 10) : undefined;
 
   if (pageNum && limitNum) {
-    recordsQuery = recordsQuery.skip((pageNum - 1) * limitNum).limit(limitNum);
+    pipeline.push({ $skip: (pageNum - 1) * limitNum });
+    pipeline.push({ $limit: limitNum });
   }
 
-  const records = await recordsQuery;
+  const records = await LendingBorrowing.aggregate(pipeline);
   const populated = await populateBankAccountNames(userId, records);
 
   sendSuccess(res, populated, undefined, 200, {

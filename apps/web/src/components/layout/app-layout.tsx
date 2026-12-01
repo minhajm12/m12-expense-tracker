@@ -213,7 +213,7 @@ export function AppLayout({ children }: AppLayoutProps) {
         {/* Main Content Area */}
         <div className="flex flex-1 flex-col lg:pl-64">
           <Header onMobileMenuToggle={() => setMobileMenuOpen(true)} />
-          <main className="flex-1 p-4 md:p-8 max-w-[1600px] w-full mx-auto">
+          <main className="flex-1 p-3 xsm:p-4 md:p-6 lg:p-8 max-w-[1600px] 2xl:max-w-[1920px] 3xl:max-w-[2400px] w-full mx-auto">
             <ModuleGuard>{children}</ModuleGuard>
           </main>
         </div>

@@ -503,7 +503,7 @@ export default function CreditCardsPage() {
           onAction={() => setShowAddCardModal(true)}
         />
       ) : (
-        <div className="grid grid-cols-1 lg:grid-cols-2 xl:grid-cols-3 gap-6">
+        <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-2 xl:grid-cols-3 2xl:grid-cols-4 gap-6">
           {cards.map((c) => {
             const utilization = c.creditLimit > 0 ? Math.round((c.currentOutstanding / c.creditLimit) * 100) : 0;
 

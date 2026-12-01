@@ -36,6 +36,12 @@ export interface MonthlyIncomeCategoryBreakdown {
   transactionCount: number;
   percentage: number;
   isConfigured: boolean;
+  previousAmount?: number;
+  prevTransactionCount?: number;
+  difference?: number;
+  percentageChange?: number | null;
+  isNewIncome?: boolean;
+  trend?: 'increase' | 'decrease' | 'neutral' | 'new';
   transactions?: Array<{
     id: string;
     title: string;
@@ -60,6 +66,7 @@ export interface MonthlyIncomeReportData {
   categoryBreakdown: MonthlyIncomeCategoryBreakdown[];
   previousMonthComparison?: {
     previousMonth: string;
+    previousMonthLabel?: string;
     previousTotal: number;
     changeAmount: number;
     changePercentage: number | null;
@@ -725,11 +732,72 @@ export async function getMonthlyIncomeSummary(
     }
   }
 
-  // Build category breakdown
+  // Previous month comparison
+  const prevYear = month === 1 ? year - 1 : year;
+  const prevMonth = month === 1 ? 12 : month - 1;
+  const prevMonthKey = `${prevYear}-${String(prevMonth).padStart(2, '0')}`;
+  const prevFirstDay = new Date(Date.UTC(prevYear, prevMonth - 1, 1, 12, 0, 0));
+  const prevLastDay = new Date(Date.UTC(prevYear, prevMonth, 0, 12, 0, 0));
+  const prevStart = getStartOfDay(prevFirstDay, 'Asia/Kolkata');
+  const prevEnd = getEndOfDay(prevLastDay, 'Asia/Kolkata');
+  const prevMonthLabel = prevFirstDay.toLocaleDateString('en-IN', {
+    month: 'long',
+    year: 'numeric',
+    timeZone: 'Asia/Kolkata',
+  });
+
+  const prevTransactions = await Transaction.find({
+    userId,
+    status: TransactionStatus.COMPLETED,
+    type: TransactionType.INCOME,
+    date: { $gte: prevStart, $lte: prevEnd },
+  });
+
+  const prevIncomeCategoryMap = new Map<string, { total: number; count: number }>();
+  let prevTotal = 0;
+  for (const ptx of prevTransactions) {
+    const isPrevRefund =
+      (ptx.category || '').trim().toLowerCase() === 'refunds received' ||
+      ptx.refundClassification === RefundClassification.LINKED_REFUND ||
+      ptx.refundClassification === RefundClassification.UNLINKED_REFUND ||
+      ptx.refundClassification === RefundClassification.PURCHASE_CASHBACK;
+    if (!isPrevRefund && configuredSet.has((ptx.category || '').trim().toLowerCase())) {
+      prevTotal = safeAdd(prevTotal, ptx.amount);
+    }
+    const cat = (ptx.category || 'Other income').trim().toLowerCase();
+    const existing = prevIncomeCategoryMap.get(cat) || { total: 0, count: 0 };
+    existing.total = safeAdd(existing.total, ptx.amount);
+    existing.count += 1;
+    prevIncomeCategoryMap.set(cat, existing);
+  }
+
+  const changeAmount = safeSubtract(totalMonthlyIncome, prevTotal);
+  const changePercentage =
+    prevTotal > 0 ? Math.round(((totalMonthlyIncome - prevTotal) / prevTotal) * 100) : null;
+
+  // Build category breakdown with monthly comparison metrics
   const categoryBreakdown: MonthlyIncomeCategoryBreakdown[] = Array.from(categoryMap.entries())
     .map(([category, data]) => {
       const isRefundCat = category.trim().toLowerCase() === 'refunds received';
       const isConfigured = !isRefundCat && configuredSet.has(category.trim().toLowerCase());
+      const prevEntry = prevIncomeCategoryMap.get(category.trim().toLowerCase());
+      const previousAmount = prevEntry ? prevEntry.total : 0;
+      const prevTransactionCount = prevEntry ? prevEntry.count : 0;
+      const difference = safeSubtract(data.total, previousAmount);
+      const percentageChange =
+        previousAmount > 0
+          ? Math.round(((data.total - previousAmount) / previousAmount) * 1000) / 10
+          : null;
+      const isNewIncome = previousAmount === 0 && data.total > 0;
+      let trend: 'increase' | 'decrease' | 'neutral' | 'new' = 'neutral';
+      if (isNewIncome) {
+        trend = 'new';
+      } else if (data.total > previousAmount) {
+        trend = 'increase';
+      } else if (data.total < previousAmount) {
+        trend = 'decrease';
+      }
+
       return {
         category,
         amount: data.total,
@@ -739,6 +807,12 @@ export async function getMonthlyIncomeSummary(
             ? Math.round((data.total / allIncomeTotal) * 100)
             : 0,
         isConfigured,
+        previousAmount,
+        prevTransactionCount,
+        difference,
+        percentageChange,
+        isNewIncome,
+        trend,
         transactions: data.transactions,
       };
     })
@@ -767,38 +841,6 @@ export async function getMonthlyIncomeSummary(
   const largestIncomeEntries = [...allFormattedTransactions]
     .sort((a, b) => b.amount - a.amount)
     .slice(0, 10);
-
-  // Previous month comparison
-  const prevYear = month === 1 ? year - 1 : year;
-  const prevMonth = month === 1 ? 12 : month - 1;
-  const prevMonthKey = `${prevYear}-${String(prevMonth).padStart(2, '0')}`;
-  const prevFirstDay = new Date(Date.UTC(prevYear, prevMonth - 1, 1, 12, 0, 0));
-  const prevLastDay = new Date(Date.UTC(prevYear, prevMonth, 0, 12, 0, 0));
-  const prevStart = getStartOfDay(prevFirstDay, 'Asia/Kolkata');
-  const prevEnd = getEndOfDay(prevLastDay, 'Asia/Kolkata');
-
-  const prevTransactions = await Transaction.find({
-    userId,
-    status: TransactionStatus.COMPLETED,
-    type: TransactionType.INCOME,
-    date: { $gte: prevStart, $lte: prevEnd },
-  });
-
-  let prevTotal = 0;
-  for (const ptx of prevTransactions) {
-    const isPrevRefund =
-      (ptx.category || '').trim().toLowerCase() === 'refunds received' ||
-      ptx.refundClassification === RefundClassification.LINKED_REFUND ||
-      ptx.refundClassification === RefundClassification.UNLINKED_REFUND ||
-      ptx.refundClassification === RefundClassification.PURCHASE_CASHBACK;
-    if (!isPrevRefund && configuredSet.has((ptx.category || '').trim().toLowerCase())) {
-      prevTotal = safeAdd(prevTotal, ptx.amount);
-    }
-  }
-
-  const changeAmount = safeSubtract(totalMonthlyIncome, prevTotal);
-  const changePercentage =
-    prevTotal > 0 ? Math.round(((totalMonthlyIncome - prevTotal) / prevTotal) * 100) : null;
 
   // 6-month historical trend
   const trend: Array<{ month: string; income: number }> = [];
@@ -857,6 +899,7 @@ export async function getMonthlyIncomeSummary(
     categoryBreakdown,
     previousMonthComparison: {
       previousMonth: prevMonthKey,
+      previousMonthLabel: prevMonthLabel,
       previousTotal: prevTotal,
       changeAmount,
       changePercentage,
@@ -1093,59 +1136,6 @@ export async function getMonthlyExpensesSummary(
   }
   const totalActualExpense = fromCents(totalActualExpenseCents);
 
-  // Build Actual Expense summary list for active configured categories with genuine positive spending (>= ₹1.00)
-  // Categories with no transactions or zero/negative net spending are excluded from the grid display
-  // but remain saved in user configuration. Sorted descending by net amount, then alphabetically.
-  const actualExpenseCategories = configuredCategories
-    .map((catName) => {
-      const lower = catName.trim().toLowerCase();
-      const matchingKey = Array.from(categoryMap.keys()).find((k) => k.trim().toLowerCase() === lower);
-      const entry = matchingKey ? categoryMap.get(matchingKey) : undefined;
-      const meta = catMetadataMap.get(lower);
-
-      const netAmount = entry ? entry.netTotal : 0;
-      const grossAmount = entry ? entry.grossTotal : 0;
-      const refundAmount = entry ? entry.refundTotal : 0;
-      const count = entry ? entry.count : 0;
-      const percentage = totalActualExpense > 0 ? Math.round((netAmount / totalActualExpense) * 100) : 0;
-
-      return {
-        category: catName,
-        amount: netAmount,
-        grossAmount,
-        refundAmount,
-        netAmount,
-        transactionCount: count,
-        percentage,
-        isConfigured: true,
-        icon: meta?.icon || 'Tag',
-        color: meta?.color || '#f97316',
-      };
-    })
-    .filter((c) => c.transactionCount > 0 && c.amount > 0)
-    .sort((a, b) => b.amount - a.amount || a.category.localeCompare(b.category));
-
-  const highestCategory =
-    categoryBreakdown.length > 0
-      ? { name: categoryBreakdown[0].category, amount: categoryBreakdown[0].amount }
-      : null;
-
-  // Build daily spending trend
-  const dailySpendingTrend: Array<{ day: number; date: string; amount: number }> = [];
-  for (let d = 1; d <= daysInMonth; d++) {
-    const dStr = `${year}-${String(month).padStart(2, '0')}-${String(d).padStart(2, '0')}`;
-    dailySpendingTrend.push({
-      day: d,
-      date: dStr,
-      amount: dailySpendMap.get(d) || 0,
-    });
-  }
-
-  // Largest expenses (top 10)
-  const largestExpenses = [...formattedTransactions]
-    .sort((a, b) => b.amount - a.amount)
-    .slice(0, 10);
-
   // Previous month comparison
   const prevYear = month === 1 ? year - 1 : year;
   const prevMonth = month === 1 ? 12 : month - 1;
@@ -1154,6 +1144,11 @@ export async function getMonthlyExpensesSummary(
   const prevLastDay = new Date(Date.UTC(prevYear, prevMonth, 0, 12, 0, 0));
   const prevStart = getStartOfDay(prevFirstDay, 'Asia/Kolkata');
   const prevEnd = getEndOfDay(prevLastDay, 'Asia/Kolkata');
+  const prevMonthLabel = prevFirstDay.toLocaleDateString('en-IN', {
+    month: 'long',
+    year: 'numeric',
+    timeZone: 'Asia/Kolkata',
+  });
 
   const prevTransactions = await Transaction.find({
     userId,
@@ -1182,14 +1177,33 @@ export async function getMonthlyExpensesSummary(
 
   let prevGrossCents = 0;
   let prevTotalRefundCents = 0;
+  const prevCategoryMap = new Map<
+    string,
+    { grossCents: number; refundCents: number; netCents: number; count: number }
+  >();
+
   for (const ptx of prevTransactions) {
+    const catName = ptx.category || 'Other expenses';
+    const catKey = catName.trim().toLowerCase();
+    const existing = prevCategoryMap.get(catKey) || { grossCents: 0, refundCents: 0, netCents: 0, count: 0 };
+
     if (ptx.type === TransactionType.EXPENSE) {
       const amtCents = toCents(ptx.amount);
       const refCents = prevRefundMap.get(ptx._id.toString()) || 0;
       prevGrossCents += amtCents;
       prevTotalRefundCents += refCents;
+
+      existing.grossCents += amtCents;
+      existing.refundCents += refCents;
+      existing.netCents += Math.max(0, amtCents - refCents);
+      existing.count += 1;
+      prevCategoryMap.set(catKey, existing);
     } else if (ptx.type === TransactionType.CREDIT_CARD_REFUND && !ptx.originalExpenseId) {
-      prevTotalRefundCents += toCents(ptx.amount);
+      const amtCents = toCents(ptx.amount);
+      prevTotalRefundCents += amtCents;
+      existing.refundCents += amtCents;
+      existing.netCents = Math.max(0, existing.netCents - amtCents);
+      prevCategoryMap.set(catKey, existing);
     }
   }
 
@@ -1197,6 +1211,89 @@ export async function getMonthlyExpensesSummary(
   const changeAmount = safeSubtract(totalExpenses, prevTotal);
   const changePercentage =
     prevTotal > 0 ? Math.round(((totalExpenses - prevTotal) / prevTotal) * 100) : null;
+
+  // Build Actual Expense summary list comparing Previous Month vs Current Month
+  // Eligible categories: Selected active expense categories with >= ₹1.00 spending in either comparison month
+  // Sorted descending by current month spending, then previous month spending, then category name.
+  const actualExpenseCategories = configuredCategories
+    .map((catName) => {
+      const lower = catName.trim().toLowerCase();
+      const matchingKey = Array.from(categoryMap.keys()).find((k) => k.trim().toLowerCase() === lower);
+      const entry = matchingKey ? categoryMap.get(matchingKey) : undefined;
+      const prevEntry = prevCategoryMap.get(lower);
+      const meta = catMetadataMap.get(lower);
+
+      const netAmount = entry ? entry.netTotal : 0;
+      const grossAmount = entry ? entry.grossTotal : 0;
+      const refundAmount = entry ? entry.refundTotal : 0;
+      const count = entry ? entry.count : 0;
+      const percentage = totalActualExpense > 0 ? Math.round((netAmount / totalActualExpense) * 100) : 0;
+
+      const previousAmount = prevEntry ? fromCents(prevEntry.netCents) : 0;
+      const prevTransactionCount = prevEntry ? prevEntry.count : 0;
+      const difference = safeSubtract(netAmount, previousAmount);
+      const percentageChange =
+        previousAmount > 0
+          ? Math.round(((netAmount - previousAmount) / previousAmount) * 1000) / 10
+          : null;
+      const isNewSpending = previousAmount === 0 && netAmount > 0;
+      let trend: 'increase' | 'decrease' | 'neutral' | 'new' = 'neutral';
+      if (isNewSpending) {
+        trend = 'new';
+      } else if (netAmount > previousAmount) {
+        trend = 'increase';
+      } else if (netAmount < previousAmount) {
+        trend = 'decrease';
+      }
+
+      return {
+        category: catName,
+        amount: netAmount,
+        grossAmount,
+        refundAmount,
+        netAmount,
+        transactionCount: count,
+        percentage,
+        isConfigured: true,
+        icon: meta?.icon || 'Tag',
+        color: meta?.color || '#f97316',
+        previousAmount,
+        prevTransactionCount,
+        difference,
+        percentageChange,
+        isNewSpending,
+        trend,
+      };
+    })
+    .filter((c) => (c.transactionCount > 0 && c.amount > 0) || (c.prevTransactionCount > 0 && c.previousAmount > 0))
+    .sort((a, b) => {
+      const curDiff = b.amount - a.amount;
+      if (curDiff !== 0) return curDiff;
+      const prevDiff = (b.previousAmount || 0) - (a.previousAmount || 0);
+      if (prevDiff !== 0) return prevDiff;
+      return a.category.localeCompare(b.category);
+    });
+
+  const highestCategory =
+    categoryBreakdown.length > 0
+      ? { name: categoryBreakdown[0].category, amount: categoryBreakdown[0].amount }
+      : null;
+
+  // Build daily spending trend
+  const dailySpendingTrend: Array<{ day: number; date: string; amount: number }> = [];
+  for (let d = 1; d <= daysInMonth; d++) {
+    const dStr = `${year}-${String(month).padStart(2, '0')}-${String(d).padStart(2, '0')}`;
+    dailySpendingTrend.push({
+      day: d,
+      date: dStr,
+      amount: dailySpendMap.get(d) || 0,
+    });
+  }
+
+  // Largest expenses (top 10)
+  const largestExpenses = [...formattedTransactions]
+    .sort((a, b) => b.amount - a.amount)
+    .slice(0, 10);
 
   return {
     month: targetMonth,
@@ -1219,6 +1316,7 @@ export async function getMonthlyExpensesSummary(
     allTransactions: formattedTransactions,
     previousMonthComparison: {
       previousMonth: prevMonthKey,
+      previousMonthLabel: prevMonthLabel,
       previousTotal: prevTotal,
       changeAmount,
       changePercentage,
