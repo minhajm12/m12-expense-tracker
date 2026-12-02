@@ -51,6 +51,7 @@ import {
 } from '@finora/shared';
 import { emitDataChange, useDataSync } from '@/lib/data-sync';
 import { cachedFetch, getCachedData } from '@/lib/api-cache';
+import { CreditCardVisual } from '@/components/credit-cards/credit-card-visual';
 
 function formatCycleDate(dateStr?: string): string {
   if (!dateStr) return '—';
@@ -453,45 +454,45 @@ export default function CreditCardsPage() {
       </div>
 
       {/* Aggregate Cards Overview Banner */}
-      <div className="grid grid-cols-1 lg:grid-cols-3 gap-5">
-        <Card className="bg-card-gradient text-white border-black-900/40 shadow-xl">
-          <CardContent className="p-6">
-            <p className="text-xs uppercase font-semibold tracking-wider text-white-200">
+      <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
+        <Card className="bg-card border-border shadow-sm">
+          <CardContent className="p-5 sm:p-6">
+            <p className="text-xs uppercase font-semibold tracking-wider text-muted-foreground">
               Total Outstanding Debt
             </p>
-            <h2 className="text-3xl font-extrabold tracking-tight text-[#CC0000] mt-1">
+            <h2 className="text-2xl sm:text-3xl font-extrabold tracking-tight text-[#CC0000] mt-1 font-mono">
               {formatCurrency(totalOutstanding, user?.currency || 'INR')}
             </h2>
-            <p className="text-xs text-white-400 mt-1">
+            <p className="text-xs text-muted-foreground mt-1">
               {totalLimit > 0 ? `${Math.round((totalOutstanding / totalLimit) * 100)}% total credit utilization` : 'No active limits'}
             </p>
           </CardContent>
         </Card>
 
-        <Card className="bg-card-gradient text-white border-black-800">
-          <CardContent className="p-6">
-            <p className="text-xs uppercase font-semibold tracking-wider text-white-400">
+        <Card className="bg-card border-border shadow-sm">
+          <CardContent className="p-5 sm:p-6">
+            <p className="text-xs uppercase font-semibold tracking-wider text-muted-foreground">
               Total Available Credit
             </p>
-            <h2 className="text-3xl font-extrabold tracking-tight text-emerald-400 mt-1">
+            <h2 className="text-2xl sm:text-3xl font-extrabold tracking-tight text-[#05A100] mt-1 font-mono">
               {formatCurrency(totalAvailable, user?.currency || 'INR')}
             </h2>
-            <p className="text-xs text-white -400 mt-1">
+            <p className="text-xs text-muted-foreground mt-1">
               Aggregate unused credit line ready for deployment
             </p>
           </CardContent>
         </Card>
 
-        <Card className="bg-card-gradient text-white border-black-800">
-          <CardContent className="p-6">
-            <p className="text-xs uppercase font-semibold tracking-wider text-white-400">
+        <Card className="bg-card border-purple-500/25 bg-purple-500/[0.03] shadow-sm">
+          <CardContent className="p-5 sm:p-6">
+            <p className="text-xs uppercase font-semibold tracking-wider text-purple-400">
               Total Credit Limit
             </p>
-            <h2 className="text-3xl font-extrabold tracking-tight text-white mt-1">
+            <h2 className="text-2xl sm:text-3xl font-extrabold tracking-tight text-foreground mt-1 font-mono">
               {formatCurrency(totalLimit, user?.currency || 'INR')}
             </h2>
-            <p className="text-xs text-white -400 mt-1">
-              Across {cards.length} financial credit facilities
+            <p className="text-xs text-muted-foreground mt-1">
+              Across {cards.length} active credit {cards.length === 1 ? 'facility' : 'facilities'}
             </p>
           </CardContent>
         </Card>
@@ -499,9 +500,10 @@ export default function CreditCardsPage() {
 
       {/* Credit Cards Grid */}
       {loading ? (
-        <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
-          <Skeleton className="h-64 w-full rounded-2xl" />
-          <Skeleton className="h-64 w-full rounded-2xl" />
+        <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-6">
+          <Skeleton className="h-[420px] w-full rounded-2xl" />
+          <Skeleton className="h-[420px] w-full rounded-2xl" />
+          <Skeleton className="h-[420px] w-full rounded-2xl hidden xl:block" />
         </div>
       ) : cards.length === 0 ? (
         <EmptyState
@@ -512,174 +514,154 @@ export default function CreditCardsPage() {
           onAction={() => setShowAddCardModal(true)}
         />
       ) : (
-        <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-2 xl:grid-cols-3 2xl:grid-cols-4 gap-6">
-          {cards.map((c) => {
+        <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 2xl:grid-cols-4 gap-6">
+          {cards.map((c, idx) => {
             const utilization = c.creditLimit > 0 ? Math.round((c.currentOutstanding / c.creditLimit) * 100) : 0;
 
             return (
               <div
                 key={c.id}
-                onClick={() => router.push(`/credit-cards/${c.id}`)}
-                className="relative overflow-hidden rounded-2xl p-6 bg-card-gradient text-white shadow-xl border border-black-800 transition-all hover:border-primary/60 cursor-pointer group flex flex-col justify-between"
+                className="rounded-2xl border border-border bg-card shadow-sm hover:border-purple-500/40 transition-all p-3.5 sm:p-4 flex flex-col justify-between gap-4"
               >
-                <div>
-                  {/* Top Card Info */}
-                  <div className="flex items-start justify-between">
+                {/* Realistic M12 Credit Card Face */}
+                <CreditCardVisual
+                  card={c}
+                  cardholderName={user?.fullName}
+                  variantIndex={idx}
+                  onClick={() => router.push(`/credit-cards/${c.id}`)}
+                />
+
+                {/* Supporting Financial Summary Panel */}
+                <div className="space-y-3 px-0.5">
+                  <div className="flex flex-wrap items-end justify-between gap-2">
                     <div>
-                      <span className="text-xs font-semibold tracking-wider uppercase text-emerald-400">
-                        {c.issuingBank}
-                      </span>
-                      <h3 className="text-xl font-bold tracking-tight text-white mt-0.5 group-hover:text-primary transition-colors">
-                        {c.cardNickname}
-                      </h3>
+                      <p className="text-[10px] text-muted-foreground uppercase tracking-wider font-semibold">
+                        Current Outstanding
+                      </p>
+                      <p className="text-xl font-black text-[#CC0000] font-mono">
+                        {formatCurrency(c.currentOutstanding, 'INR')}
+                      </p>
                     </div>
-                    <div className="flex items-center gap-2">
-                      <Badge variant="secondary" className="bg-white/10 text-white border-white/20 uppercase font-bold text-xs">
-                        {c.network}
-                      </Badge>
+                    <div className="text-right">
+                      <p className="text-[10px] text-muted-foreground uppercase tracking-wider font-semibold">
+                        Available Credit
+                      </p>
+                      <p className="text-lg font-bold text-foreground font-mono">
+                        {formatCurrency(c.availableCredit, 'INR')}
+                      </p>
                     </div>
                   </div>
 
-                  {/* Masked Card Number & Chip */}
-                  <div className="my-5 flex items-center justify-between">
-                    <div className="flex items-center gap-3">
-                      <div className="h-7 w-10 rounded-md bg-amber-400/90 shadow-inner flex items-center justify-center">
-                        <div className="h-4 w-7 border border-amber-600/60 rounded-sm" />
-                      </div>
-                      <span className="font-mono text-base tracking-widest text-slate-300">
-                        •••• •••• •••• {c.lastFourDigits || '••••'}
+                  {/* Cycle Outstanding Pills */}
+                  <div className="grid grid-cols-2 gap-2 text-xs">
+                    <div className="rounded-xl bg-muted/40 p-2.5 border border-border/70">
+                      <span className="text-[10px] uppercase tracking-wider text-muted-foreground block font-semibold">
+                        Previous-Cycle
+                      </span>
+                      <span className="font-mono font-bold text-foreground mt-0.5 block">
+                        {formatCurrency(c.previousCycleOutstanding ?? 0, 'INR')}
                       </span>
                     </div>
-                    <span className="text-xs text-slate-400 group-hover:text-primary transition-colors flex items-center gap-1">
-                      Details &rarr;
-                    </span>
+                    <div className="rounded-xl bg-muted/40 p-2.5 border border-border/70">
+                      <span className="text-[10px] uppercase tracking-wider text-muted-foreground block font-semibold">
+                        Ongoing-Cycle
+                      </span>
+                      <span className="font-mono font-bold text-foreground mt-0.5 block">
+                        {formatCurrency(c.ongoingCycleOutstanding ?? 0, 'INR')}
+                      </span>
+                    </div>
                   </div>
 
-                  {/* Balances & Utilization */}
-                  <div className="space-y-3 pt-2 border-t border-slate-800">
-                    <div className="flex flex-wrap items-end justify-between gap-2">
-                      <div>
-                        <p className="text-[11px] text-slate-400 uppercase font-semibold">Current Outstanding</p>
-                        <p className="text-2xl font-black text-[#CC0000]">
-                          {formatCurrency(c.currentOutstanding, 'INR')}
-                        </p>
-                      </div>
-                      <div className="text-right">
-                        <p className="text-[11px] text-slate-400 uppercase font-semibold">Available Credit</p>
-                        <p className="text-xl font-bold text-[#fff]">
-                          {formatCurrency(c.availableCredit, 'INR')}
-                        </p>
-                      </div>
+                  {/* Utilization Progress Bar */}
+                  <div className="space-y-1.5">
+                    <div className="flex justify-between gap-2 text-[11px] text-muted-foreground">
+                      <span>Credit Utilization</span>
+                      <span className={utilization > 70 ? 'text-amber-500 font-bold font-mono' : 'text-foreground font-medium font-mono'}>
+                        {utilization}% &bull; Limit {formatCurrency(c.creditLimit, 'INR')}
+                      </span>
                     </div>
-
-                    {/* Cycle Breakdown */}
-                    <div className="grid grid-cols-2 gap-2 pt-1 text-xs">
-                      <div className="rounded-lg bg-slate-900/80 p-2 border border-slate-800">
-                        <span className="text-[10px] uppercase tracking-wider text-slate-400 block font-semibold">
-                          Previous-Cycle
-                        </span>
-                        <span className="font-mono font-bold text-slate-200">
-                          {formatCurrency(c.previousCycleOutstanding ?? 0, 'INR')}
-                        </span>
-                      </div>
-                      <div className="rounded-lg bg-slate-900/80 p-2 border border-slate-800">
-                        <span className="text-[10px] uppercase tracking-wider text-slate-400 block font-semibold">
-                          Ongoing-Cycle
-                        </span>
-                        <span className="font-mono font-bold text-slate-200">
-                          {formatCurrency(c.ongoingCycleOutstanding ?? 0, 'INR')}
-                        </span>
-                      </div>
+                    <div className="h-1.5 w-full rounded-full bg-muted overflow-hidden">
+                      <div
+                        className={`h-full rounded-full transition-all ${
+                          utilization > 80
+                            ? 'bg-[#CC0000]'
+                            : utilization > 50
+                            ? 'bg-amber-500'
+                            : 'bg-purple-500'
+                        }`}
+                        style={{ width: `${Math.min(utilization, 100)}%` }}
+                      />
                     </div>
+                  </div>
 
-                    {/* Utilization Progress Bar */}
-                    <div className="space-y-1">
-                      <div className="flex justify-between text-[11px] text-slate-400">
-                        <span>Credit Utilization</span>
-                        <span className={utilization > 70 ? 'text-amber-400 font-bold' : 'text-slate-300'}>
-                          {utilization}% (Limit: {formatCurrency(c.creditLimit, 'INR')})
-                        </span>
-                      </div>
-                      <div className="h-2 w-full rounded-full bg-slate-800 overflow-hidden">
-                        <div
-                          className={`h-full rounded-full transition-all ${
-                            utilization > 80
-                              ? 'bg-[#CC0000]'
-                              : utilization > 50
-                              ? 'bg-amber-500'
-                              : 'bg-[#fff]'
-                          }`}
-                          style={{ width: `${Math.min(utilization, 100)}%` }}
-                        />
-                      </div>
+                  {/* Billing Information: Previous Cycle & Current Cycle Dates */}
+                  <div className="rounded-xl bg-muted/30 border border-border/80 p-2.5 space-y-2 text-[11px]">
+                    <div className="flex items-center justify-between text-[10px] uppercase tracking-wider text-muted-foreground font-semibold border-b border-border/60 pb-1">
+                      <span className="flex items-center gap-1">
+                        <Calendar className="h-3 w-3 text-purple-400" />
+                        Billing Information
+                      </span>
+                      <span>Grace: {c.gracePeriodDays ?? 15}d</span>
                     </div>
-
-                    {/* Billing Information: Previous Cycle & Current Cycle Dates */}
-                    <div className="rounded-xl bg-slate-900/75 border border-slate-800/90 p-2.5 space-y-2 text-[11px]">
-                      <div className="flex items-center justify-between text-[10px] uppercase tracking-wider text-slate-400 font-semibold border-b border-slate-800/80 pb-1">
-                        <span className="flex items-center gap-1">
-                          <Calendar className="h-3 w-3 text-purple-400" />
-                          Billing Information
+                    <div className="grid grid-cols-1 xsm:grid-cols-2 gap-2">
+                      {/* Previous Cycle */}
+                      <div className="space-y-0.5 rounded-lg bg-background/60 p-2 border border-border/60">
+                        <span className="text-[10px] uppercase tracking-wider font-semibold text-muted-foreground block">
+                          Previous Cycle
                         </span>
-                        <span className="text-slate-400">Grace: {c.gracePeriodDays ?? 15}d</span>
-                      </div>
-                      <div className="grid grid-cols-1 xsm:grid-cols-2 gap-2">
-                        {/* Previous Cycle */}
-                        <div className="space-y-0.5 rounded-lg bg-black/40 p-2 border border-slate-800/70">
-                          <span className="text-[10px] uppercase tracking-wider font-semibold text-slate-400 block">
-                            Previous Cycle
+                        <div className="flex items-center justify-between gap-1">
+                          <span className="text-[10px] text-muted-foreground">Closing:</span>
+                          <span className="font-mono font-semibold text-foreground whitespace-nowrap">
+                            {formatCycleDate(c.previousClosingDate)}
                           </span>
-                          <div className="flex items-center justify-between gap-1 text-slate-300">
-                            <span className="text-[10px] text-slate-400">Closing:</span>
-                            <span className="font-mono font-semibold text-slate-200 whitespace-nowrap">
-                              {formatCycleDate(c.previousClosingDate)}
-                            </span>
-                          </div>
-                          <div className="flex items-center justify-between gap-1 text-slate-300">
-                            <span className="text-[10px] text-slate-400">Due:</span>
-                            <span className="font-mono font-semibold text-amber-300 whitespace-nowrap">
-                              {formatCycleDate(c.previousPaymentDueDate)}
-                            </span>
-                          </div>
                         </div>
-
-                        {/* Current Cycle */}
-                        <div className="space-y-0.5 rounded-lg bg-purple-950/20 p-2 border border-purple-500/25">
-                          <span className="text-[10px] uppercase tracking-wider font-semibold text-purple-300 block">
-                            Current Cycle
+                        <div className="flex items-center justify-between gap-1">
+                          <span className="text-[10px] text-muted-foreground">Due:</span>
+                          <span className="font-mono font-semibold text-amber-500 whitespace-nowrap">
+                            {formatCycleDate(c.previousPaymentDueDate)}
                           </span>
-                          <div className="flex items-center justify-between gap-1 text-slate-300">
-                            <span className="text-[10px] text-slate-400">Closing:</span>
-                            <span className="font-mono font-semibold text-white whitespace-nowrap">
-                              {formatCycleDate(c.nextClosingDate)}
-                            </span>
-                          </div>
-                          <div className="flex items-center justify-between gap-1 text-slate-300">
-                            <span className="text-[10px] text-slate-400">Due:</span>
-                            <span className="font-mono font-semibold text-emerald-300 whitespace-nowrap">
-                              {formatCycleDate(c.nextPaymentDueDate)}
-                            </span>
-                          </div>
+                        </div>
+                      </div>
+
+                      {/* Current Cycle */}
+                      <div className="space-y-0.5 rounded-lg bg-purple-500/[0.05] p-2 border border-purple-500/25">
+                        <span className="text-[10px] uppercase tracking-wider font-semibold text-purple-400 block">
+                          Current Cycle
+                        </span>
+                        <div className="flex items-center justify-between gap-1">
+                          <span className="text-[10px] text-muted-foreground">Closing:</span>
+                          <span className="font-mono font-semibold text-foreground whitespace-nowrap">
+                            {formatCycleDate(c.nextClosingDate)}
+                          </span>
+                        </div>
+                        <div className="flex items-center justify-between gap-1">
+                          <span className="text-[10px] text-muted-foreground">Due:</span>
+                          <span className="font-mono font-semibold text-[#05A100] whitespace-nowrap">
+                            {formatCycleDate(c.nextPaymentDueDate)}
+                          </span>
                         </div>
                       </div>
                     </div>
                   </div>
                 </div>
 
-                {/* Cycle & Action Footer */}
-                <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-slate-400 pt-3 mt-2 border-t border-slate-800/60">
-                  <span className="flex items-center gap-1 text-[11px]">
-                    <Calendar className="h-3.5 w-3.5 shrink-0" />
-                    Closes {c.billingCycleClosingDay}th monthly
-                  </span>
-                  <div className="flex items-center space-x-3">
+                {/* Action Footer */}
+                <div className="flex flex-wrap items-center justify-between gap-2 pt-3 border-t border-border/70 px-0.5">
+                  <button
+                    type="button"
+                    onClick={() => router.push(`/credit-cards/${c.id}`)}
+                    className="text-xs font-semibold text-purple-400 hover:text-purple-300 transition-colors"
+                  >
+                    Details &rarr;
+                  </button>
+                  <div className="flex items-center gap-3">
                     <button
                       type="button"
                       onClick={(e) => {
                         e.stopPropagation();
                         handleOpenEditCard(c);
                       }}
-                      className="text-xs text-slate-300 hover:text-white underline underline-offset-2 flex items-center gap-1"
+                      className="text-xs text-muted-foreground hover:text-foreground underline underline-offset-2 flex items-center gap-1"
                     >
                       <Pencil className="h-3 w-3" />
                       Edit
@@ -691,7 +673,7 @@ export default function CreditCardsPage() {
                         setSelectedCardForAction(c);
                         setShowRefundModal(true);
                       }}
-                      className="text-xs text-slate-300 hover:text-white underline underline-offset-2"
+                      className="text-xs text-muted-foreground hover:text-foreground underline underline-offset-2"
                     >
                       Refund
                     </button>
@@ -704,7 +686,7 @@ export default function CreditCardsPage() {
                         setRepaymentAmount(c.currentOutstanding.toString());
                         setShowRepaymentModal(true);
                       }}
-                      className="text-xs text-[#fff] hover:text-[#05A100]/80 font-semibold underline underline-offset-2"
+                      className="text-xs text-foreground hover:text-[#05A100] font-semibold underline underline-offset-2"
                     >
                       Repay
                     </button>

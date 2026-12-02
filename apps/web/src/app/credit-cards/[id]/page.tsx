@@ -63,6 +63,7 @@ import {
   formatDateToInput,
 } from '@finora/shared';
 import { emitDataChange, useDataSync } from '@/lib/data-sync';
+import { CreditCardVisual } from '@/components/credit-cards/credit-card-visual';
 
 export default function CreditCardDetailPage() {
   const router = useRouter();
@@ -452,7 +453,7 @@ export default function CreditCardDetailPage() {
             variant="outline"
             size="sm"
             onClick={() => setShowRefundModal(true)}
-            className="h-9 gap-1.5 text-xs text-slate-200 hover:text-white"
+            className="h-9 gap-1.5 text-xs"
           >
             <RotateCcw className="h-3.5 w-3.5" />
             Refund
@@ -473,8 +474,18 @@ export default function CreditCardDetailPage() {
         </div>
       </div>
 
-      {/* KPI Cards Grid */}
-      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
+      {/* Hero Card Visual & KPI Cards Grid */}
+      <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 items-stretch">
+        <div className="lg:col-span-5 xl:col-span-4 flex items-center">
+          <CreditCardVisual
+            card={card}
+            cardholderName={user?.fullName}
+            size="lg"
+            className="max-w-md"
+          />
+        </div>
+
+        <div className="lg:col-span-7 xl:col-span-8 grid grid-cols-1 sm:grid-cols-2 gap-4">
         {/* Total Outstanding Card */}
         <Card className="border-border bg-card">
           <CardHeader className="pb-2">
@@ -627,6 +638,7 @@ export default function CreditCardDetailPage() {
             )}
           </CardContent>
         </Card>
+        </div>
       </div>
 
       {/* Billing Information Section: Side-by-Side Previous & Current Billing Cycles */}

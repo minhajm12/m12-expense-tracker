@@ -43,6 +43,7 @@ import { ChitFundAdjustment } from '../models/ChitFundAdjustment';
 import { EmiRule } from '../models/EmiRule';
 import { EmiOccurrence } from '../models/EmiOccurrence';
 import { syncEmiNextPayableState } from '../services/emi-schedule';
+import { syncBudgetNotificationsForUser } from '../services/notification-scheduler';
 import { revertInvestmentStateForDeletedTransaction } from '../services/investment-service';
 import { InvestmentContribution } from '../models/InvestmentContribution';
 import { Investment } from '../models/Investment';
@@ -677,6 +678,20 @@ export const createTransaction = async (req: Request, res: Response): Promise<vo
   // If completed and cash payment method, recalculate personal cash in hand
   if (transaction.paymentMethod === PaymentMethod.CASH && transaction.status === TransactionStatus.COMPLETED) {
     await calculatePersonalCashInHand(userId);
+  }
+
+  // Trigger non-blocking budget threshold check when recording a budgeted expense
+  if (
+    transaction.type === TransactionType.EXPENSE &&
+    transaction.status === TransactionStatus.COMPLETED &&
+    !transaction.isExcludedFromBudget &&
+    req.user
+  ) {
+    try {
+      await syncBudgetNotificationsForUser(req.user);
+    } catch (err) {
+      console.error('[NotificationService] Budget alert check failed:', err);
+    }
   }
 
   sendSuccess(res, transaction.toJSON(), 'Transaction created successfully', 201);

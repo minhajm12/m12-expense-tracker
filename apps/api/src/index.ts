@@ -4,6 +4,7 @@ import { connectDatabase, disconnectDatabase } from "./config/database";
 import { seedDefaultCategories } from "./models/Category";
 import { initializeLegacyRefundClassifications } from "./services/refund";
 import { backfillAllHistoricalEmiExpenses } from "./services/emi-schedule";
+import { runGlobalNotificationScheduler } from "./services/notification-scheduler";
 
 const startServer = async () => {
   console.log(
@@ -37,10 +38,29 @@ const startServer = async () => {
     );
   });
 
+  // Periodic background scheduler for due/overdue notifications (15m interval, skipped in test mode)
+  let notificationTimer: NodeJS.Timeout | null = null;
+  let initialBootTimer: NodeJS.Timeout | null = null;
+  if (env.NODE_ENV !== "test") {
+    initialBootTimer = setTimeout(() => {
+      runGlobalNotificationScheduler().catch((err) => {
+        console.error("⚠️ [NotificationScheduler] Initial sync error:", err);
+      });
+    }, 10000);
+
+    notificationTimer = setInterval(() => {
+      runGlobalNotificationScheduler().catch((err) => {
+        console.error("⚠️ [NotificationScheduler] Periodic sync error:", err);
+      });
+    }, 15 * 60 * 1000);
+  }
+
   const shutdown = async (signal: string) => {
     console.log(
       `\n🛑 [Server] Received ${signal}. Starting graceful shutdown...`,
     );
+    if (initialBootTimer) clearTimeout(initialBootTimer);
+    if (notificationTimer) clearInterval(notificationTimer);
     server.close(async () => {
       console.log("🚪 [Server] HTTP server closed");
       await disconnectDatabase();

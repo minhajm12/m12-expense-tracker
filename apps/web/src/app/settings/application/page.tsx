@@ -8,6 +8,7 @@ import { Button } from '@/components/ui/button';
 import { Badge } from '@/components/ui/badge';
 import { toast } from '@/components/ui/toast';
 import { CategoryManagement } from '@/components/settings/category-management';
+import { NotificationPreferencesCard } from '@/components/settings/notification-preferences-card';
 import {
   Coins,
   CreditCard,
@@ -356,6 +357,9 @@ export default function ApplicationSettingsPage() {
           </CardContent>
         </Card>
       )}
+
+      {/* Notification Preferences Section */}
+      <NotificationPreferencesCard />
 
       {/* Categories Items Section */}
       <CategoryManagement />

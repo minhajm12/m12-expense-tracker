@@ -5,6 +5,7 @@ import { Category, ensureUserCategories } from '../models/Category';
 import { BankAccount } from '../models/BankAccount';
 import { CreditCard } from '../models/CreditCard';
 import { sendVerificationOtpEmail, sendPasswordResetOtpEmail } from '../services/email';
+import { safeNotify, safeResolveNotificationsBySource } from '../services/notification';
 import { sendSuccess, sendError, AppError } from '../utils/api-response';
 import { signToken, sendAuthCookie, clearAuthCookie } from '../utils/token';
 import {
@@ -589,6 +590,26 @@ export const verifyEmailChange = async (req: Request, res: Response): Promise<vo
   userWithEmailState.pendingEmailAttempts = 0;
   await userWithEmailState.save();
 
+  await safeResolveNotificationsBySource(
+    userWithEmailState._id,
+    'profile',
+    userWithEmailState._id.toString(),
+    ['account_email_verification_required']
+  );
+
+  await safeNotify({
+    userId: userWithEmailState._id,
+    type: 'security',
+    category: 'security_email_changed',
+    title: 'Account Email Address Updated',
+    message: `Your account email address was updated and verified to ${newEmail}. If you did not authorize this change, please contact support immediately.`,
+    priority: 'high',
+    sourceModule: 'security',
+    sourceRecordId: userWithEmailState._id.toString(),
+    actionUrl: '/profile',
+    deduplicationKey: `sec:email_changed:${userWithEmailState._id.toString()}:${Date.now()}`,
+  });
+
   sendSuccess(res, { user: userWithEmailState.toJSON() }, 'Email address updated and verified successfully.');
 };
 
@@ -721,6 +742,19 @@ export const changePassword = async (req: Request, res: Response): Promise<void>
   req.user.password = newPassword;
   req.user.tokenVersion += 1; // Invalidate all existing sessions
   await req.user.save();
+
+  await safeNotify({
+    userId: req.user._id,
+    type: 'security',
+    category: 'security_password_changed',
+    title: 'Password Changed',
+    message: 'Your account password was changed successfully. All other active sessions have been signed out.',
+    priority: 'high',
+    sourceModule: 'security',
+    sourceRecordId: req.user._id.toString(),
+    actionUrl: '/profile',
+    deduplicationKey: `sec:pwd_changed:${req.user._id.toString()}:${Date.now()}`,
+  });
 
   // Issue a fresh token for the current session
   const token = signToken({
@@ -925,6 +959,19 @@ export const resetPassword = async (req: Request, res: Response): Promise<void> 
   user.tokenVersion += 1; // Invalidate all existing sessions
 
   await user.save();
+
+  await safeNotify({
+    userId: user._id,
+    type: 'security',
+    category: 'security_password_changed',
+    title: 'Password Reset Completed',
+    message: 'Your account password was reset via verification code. Please sign in with your new credentials.',
+    priority: 'high',
+    sourceModule: 'security',
+    sourceRecordId: user._id.toString(),
+    actionUrl: '/profile',
+    deduplicationKey: `sec:pwd_reset:${user._id.toString()}:${Date.now()}`,
+  });
 
   // Clear any active auth cookie
   clearAuthCookie(res);

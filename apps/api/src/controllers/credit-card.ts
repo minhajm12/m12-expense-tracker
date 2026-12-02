@@ -28,6 +28,7 @@ import {
   calculateDueDateFromClosingDate,
   syncCardStatements,
 } from '../services/credit-card-cycle';
+import { safeResolveNotificationsBySource } from '../services/notification';
 
 function formatEnrichedCard(card: any, breakdown: Awaited<ReturnType<typeof computeCardOutstandingBreakdown>>) {
   return {
@@ -200,11 +201,15 @@ export const archiveCreditCard = async (req: Request, res: Response): Promise<vo
 
   // Check if there are any recorded transactions referencing this credit card
   const txCount = await Transaction.countDocuments({ creditCardId: card._id });
+  const cardStatements = await CreditCardStatement.find({ creditCardId: card._id }).select('_id');
 
   if (txCount === 0) {
     // If no transactions exist, safe to permanently delete statements and card
     await CreditCardStatement.deleteMany({ creditCardId: card._id });
     await CreditCard.deleteOne({ _id: card._id });
+    for (const stmt of cardStatements) {
+      await safeResolveNotificationsBySource(userId, 'credit_cards', stmt._id.toString());
+    }
     sendSuccess(res, { id: card._id.toString() }, 'Credit card deleted successfully');
     return;
   }
@@ -213,6 +218,9 @@ export const archiveCreditCard = async (req: Request, res: Response): Promise<vo
   card.isArchived = true;
   card.isActive = false;
   await card.save();
+  for (const stmt of cardStatements) {
+    await safeResolveNotificationsBySource(userId, 'credit_cards', stmt._id.toString());
+  }
 
   sendSuccess(res, card.toJSON(), 'Credit card deleted successfully');
 };
@@ -236,6 +244,26 @@ export const recordRepayment = async (req: Request, res: Response): Promise<void
     statementId: validated.statementId,
     idempotencyKey: validated.idempotencyKey,
   });
+
+  const paidStatements = await CreditCardStatement.find({
+    userId,
+    creditCardId: validated.creditCardId,
+    $or: [{ status: StatementStatus.PAID }, { remainingBalance: { $lte: 0 } }],
+  }).select('_id');
+  for (const stmt of paidStatements) {
+    await safeResolveNotificationsBySource(userId, 'credit_cards', stmt._id.toString());
+  }
+
+  const freshCard = await CreditCard.findById(validated.creditCardId).select('currentOutstanding');
+  if (freshCard && freshCard.currentOutstanding <= 0.001) {
+    const allCardStatements = await CreditCardStatement.find({
+      userId,
+      creditCardId: validated.creditCardId,
+    }).select('_id');
+    for (const stmt of allCardStatements) {
+      await safeResolveNotificationsBySource(userId, 'credit_cards', stmt._id.toString());
+    }
+  }
 
   sendSuccess(res, result, 'Credit card repayment posted successfully', 201);
 };

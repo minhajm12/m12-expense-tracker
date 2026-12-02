@@ -824,6 +824,27 @@ export const reorderTodoTasksSchema = z.object({
   orderedTaskIds: z.array(z.string().min(1)),
 });
 
+// ==========================================
+// Notification Preferences & Queries
+// ==========================================
+
+export const updateNotificationPreferencesSchema = z.object({
+  upcomingReminders: z.boolean().optional(),
+  overdueAlerts: z.boolean().optional(),
+  investmentChitReminders: z.boolean().optional(),
+  lendingBorrowingReminders: z.boolean().optional(),
+  accountSecurityAlerts: z.boolean().optional(),
+  systemNotifications: z.boolean().optional(),
+  creditCardReminderDays: z.union([z.literal(1), z.literal(3), z.literal(5), z.literal(7)]).optional(),
+  obligationReminderDays: z.union([z.literal(0), z.literal(1), z.literal(3), z.literal(5)]).optional(),
+});
+
+export const notificationQuerySchema = z.object({
+  filter: z.enum(['all', 'unread', 'read']).optional().default('all'),
+  page: z.coerce.number().int().positive().default(1),
+  limit: z.coerce.number().int().positive().max(50).default(20),
+});
+
 
 
 

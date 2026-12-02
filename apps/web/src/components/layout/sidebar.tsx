@@ -29,11 +29,13 @@ import {
   LogOut,
   ListChecks,
   ShoppingBasket,
+  Bell,
 } from 'lucide-react';
 import { cn } from '@/lib/utils';
 import { Logo } from '@/components/ui/logo';
 import { UserAvatar } from '@/components/ui/user-avatar';
 import { useAuth } from '@/lib/auth-context';
+import { useNotifications } from '@/lib/notifications';
 import { useLogoutConfirmation } from './logout-dialog';
 
 interface SidebarProps {
@@ -46,6 +48,7 @@ export function Sidebar({ className, onNavigate, collapsed = false }: SidebarPro
   const pathname = usePathname();
   const router = useRouter();
   const { user, isAdmin } = useAuth();
+  const { unreadCount } = useNotifications();
   const { openLogoutConfirm } = useLogoutConfirmation();
   const shouldReduceMotion = useReducedMotion();
 
@@ -322,6 +325,50 @@ export function Sidebar({ className, onNavigate, collapsed = false }: SidebarPro
               </Link>
             );
           })}
+
+          {/* Notifications Navigation Item (immediately above Settings) */}
+          <Link
+            href="/notifications"
+            prefetch={true}
+            onClick={onNavigate}
+            title={collapsed ? 'Notifications' : undefined}
+            className={cn(
+              'group flex items-center justify-between rounded-lg px-3 py-2.5 text-sm font-medium transition-all duration-150',
+              pathname === '/notifications' || pathname.startsWith('/notifications/')
+                ? 'bg-primary text-primary-foreground shadow-sm'
+                : 'text-muted-foreground hover:bg-muted hover:text-foreground',
+              collapsed && 'justify-center px-2 relative'
+            )}
+          >
+            <div className="flex items-center gap-3 min-w-0">
+              <div className="relative shrink-0">
+                <Bell
+                  className={cn(
+                    'h-4 w-4 transition-colors',
+                    pathname === '/notifications' || pathname.startsWith('/notifications/')
+                      ? 'text-primary-foreground'
+                      : 'text-muted-foreground group-hover:text-foreground'
+                  )}
+                />
+                {collapsed && unreadCount > 0 && (
+                  <span className="absolute -top-1 -right-1 h-2 w-2 rounded-full bg-purple-500 ring-2 ring-background" />
+                )}
+              </div>
+              {!collapsed && <span className="truncate">Notifications</span>}
+            </div>
+            {!collapsed && unreadCount > 0 && (
+              <span
+                className={cn(
+                  'inline-flex h-5 min-w-[20px] items-center justify-center rounded-full px-1.5 text-[10px] font-bold leading-none shrink-0',
+                  pathname === '/notifications' || pathname.startsWith('/notifications/')
+                    ? 'bg-white/20 text-white'
+                    : 'bg-purple-600 text-white'
+                )}
+              >
+                {unreadCount > 99 ? '99+' : unreadCount}
+              </span>
+            )}
+          </Link>
 
           {/* Settings Accordion Dropdown */}
           <div className="space-y-0.5">

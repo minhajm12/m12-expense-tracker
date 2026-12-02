@@ -36,6 +36,7 @@ import {
   PaymentChannel,
 } from '@finora/shared';
 import { recalculateAccountBalance, calculateChitFundsHeldInBank, calculateChitCashInHand } from '../services/financial';
+import { safeResolveNotificationsBySource } from '../services/notification';
 
 /**
  * Ensures a ChitFundCycle document exists for the given period.
@@ -808,6 +809,13 @@ export const recordPayout = async (req: Request, res: Response): Promise<void> =
     await recalculateAccountBalance(sourceAccount._id, userId);
   }
 
+  if (payoutStatus === 'completed') {
+    await safeResolveNotificationsBySource(userId, 'chit_fund', cycle._id.toString(), [
+      'chit_payout_pending',
+      'chit_cycle_draw',
+    ]);
+  }
+
   sendSuccess(res, payout.toJSON(), 'Chit fund payout posted successfully', 201);
 };
 
@@ -886,6 +894,16 @@ export const updatePayout = async (req: Request, res: Response): Promise<void> =
 
   for (const accId of accountsToRecompute) {
     await recalculateAccountBalance(accId as any, userId);
+  }
+
+  if (payout.status === 'completed') {
+    const cycle = await ChitFundCycle.findOne({ userId, chitFundId: id, cyclePeriod: payout.payoutPeriod }).select('_id');
+    if (cycle) {
+      await safeResolveNotificationsBySource(userId, 'chit_fund', cycle._id.toString(), [
+        'chit_payout_pending',
+        'chit_cycle_draw',
+      ]);
+    }
   }
 
   sendSuccess(res, payout.toJSON(), 'Payout updated successfully');
@@ -1467,6 +1485,8 @@ export const resetCycleWinner = async (req: Request, res: Response): Promise<voi
       }
     }
   }
+
+  await safeResolveNotificationsBySource(userId, 'chit_fund', cycle._id.toString(), ['chit_payout_pending']);
 
   sendSuccess(res, cycle.toJSON(), `Winner for cycle ${cyclePeriod} has been safely reset`);
 };

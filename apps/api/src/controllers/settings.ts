@@ -23,6 +23,7 @@ import { EmiRule } from '../models/EmiRule';
 import { EmiOccurrence } from '../models/EmiOccurrence';
 import { PassThroughMoney } from '../models/PassThroughMoney';
 import { AuditLog } from '../models/AuditLog';
+import { Notification } from '../models/Notification';
 import { sendSuccess, sendError } from '../utils/api-response';
 import { clearAuthCookie } from '../utils/token';
 import {
@@ -344,6 +345,7 @@ export const deleteAccountPermanently = async (req: Request, res: Response): Pro
     EmiOccurrence.deleteMany({ userId }),
     AuditLog.deleteMany({ userId }),
     PassThroughMoney.deleteMany({ userId }),
+    Notification.deleteMany({ userId }),
   ]);
 
   // Clean up stored profile image from GridFS if any

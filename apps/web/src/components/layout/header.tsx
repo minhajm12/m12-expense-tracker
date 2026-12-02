@@ -4,7 +4,7 @@ import React, { useEffect, useState } from 'react';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import { useTheme } from 'next-themes';
-import { Sun, Moon, Menu, Activity, LogOut, User as UserIcon } from 'lucide-react';
+import { Sun, Moon, Menu, Activity, LogOut, User as UserIcon, Bell } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Badge } from '@/components/ui/badge';
 import { UserAvatar } from '@/components/ui/user-avatar';
@@ -17,7 +17,9 @@ import {
   DropdownMenuTrigger,
 } from '@/components/ui/dropdown-menu';
 import { useAuth } from '@/lib/auth-context';
+import { useNotifications } from '@/lib/notifications';
 import { useLogoutConfirmation } from './logout-dialog';
+import { NotificationBell } from './notification-bell';
 
 interface HeaderProps {
   onMobileMenuToggle?: () => void;
@@ -27,6 +29,7 @@ export function Header({ onMobileMenuToggle }: HeaderProps) {
   const router = useRouter();
   const { theme, setTheme } = useTheme();
   const { user, isAuthenticated } = useAuth();
+  const { unreadCount } = useNotifications();
   const { openLogoutConfirm } = useLogoutConfirmation();
   const [mounted, setMounted] = useState(false);
   const [apiOnline, setApiOnline] = useState<boolean | null>(null);
@@ -103,6 +106,9 @@ export function Header({ onMobileMenuToggle }: HeaderProps) {
           </Button>
         )}
 
+        {/* Header Notification Bell */}
+        {isAuthenticated && user && <NotificationBell />}
+
         {/* User / Auth State */}
         {isAuthenticated && user ? (
           <div className="pl-2 border-l border-border">
@@ -144,6 +150,21 @@ export function Header({ onMobileMenuToggle }: HeaderProps) {
                 >
                   <UserIcon className="h-4 w-4 text-purple-400" />
                   <span>My Profile</span>
+                </DropdownMenuItem>
+
+                <DropdownMenuItem
+                  onSelect={() => router.push('/notifications')}
+                  className="justify-between gap-2.5 py-2"
+                >
+                  <div className="flex items-center gap-2.5">
+                    <Bell className="h-4 w-4 text-purple-400" />
+                    <span>Notifications</span>
+                  </div>
+                  {unreadCount > 0 && (
+                    <span className="inline-flex h-5 min-w-[20px] items-center justify-center rounded-full bg-purple-600 px-1.5 text-[10px] font-bold text-white">
+                      {unreadCount > 99 ? '99+' : unreadCount}
+                    </span>
+                  )}
                 </DropdownMenuItem>
 
                 <DropdownMenuSeparator />

@@ -2,7 +2,7 @@
 
 import { useEffect, useRef, useCallback } from 'react';
 
-export type DataSyncTopic = 'transactions' | 'accounts' | 'credit-cards' | 'budgets' | 'lending' | 'recurring' | 'emi' | 'investments' | 'categories' | 'user' | 'todo' | 'grocery' | 'all';
+export type DataSyncTopic = 'transactions' | 'accounts' | 'credit-cards' | 'budgets' | 'lending' | 'recurring' | 'emi' | 'investments' | 'categories' | 'user' | 'todo' | 'grocery' | 'notifications' | 'all';
 
 export interface DataChangeEventDetail {
   topic: DataSyncTopic;

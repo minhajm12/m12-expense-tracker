@@ -29,6 +29,7 @@ import {
   backfillAllHistoricalEmiExpenses,
   cleanupOrphanedEmiTransactions,
 } from '../services/emi-schedule';
+import { safeNotify, safeResolveNotificationsBySource } from '../services/notification';
 import { getCycleKey } from './recurring';
 
 /**
@@ -825,6 +826,22 @@ export const payEmi = async (
 
     await emi.save();
 
+    await safeResolveNotificationsBySource(userId, 'emi', occurrence._id.toString());
+    if (emi.status === EmiStatus.COMPLETED) {
+      await safeNotify({
+        userId,
+        type: 'payment',
+        category: 'emi_completed',
+        title: `EMI Completed: ${emi.name}`,
+        message: `Congratulations! All installments for ${emi.name} (${emi.lender}) have been paid in full.`,
+        priority: 'medium',
+        sourceModule: 'emi',
+        sourceRecordId: emi._id.toString(),
+        actionUrl: `/emi/${emi._id.toString()}`,
+        deduplicationKey: `emi:${emi._id.toString()}:completed`,
+      });
+    }
+
     res.status(200).json({
       success: true,
       data: {
@@ -973,6 +990,11 @@ export const deleteEmi = async (
       emi.status = EmiStatus.ARCHIVED;
       await emi.save();
 
+      const completedOccurrences = await EmiOccurrence.find({ emiRuleId: emi._id, userId }).select('_id');
+      for (const occ of completedOccurrences) {
+        await safeResolveNotificationsBySource(userId, 'emi', occ._id.toString());
+      }
+
       const preservedCount = await Transaction.countDocuments({
         userId,
         $or: [
@@ -1048,6 +1070,9 @@ export const deleteEmi = async (
     }
 
     // Permanently delete all EMI-specific schedule occurrences for this rule
+    for (const occ of occurrences) {
+      await safeResolveNotificationsBySource(userId, 'emi', occ._id.toString());
+    }
     await EmiOccurrence.deleteMany({ emiRuleId: id, userId });
 
     // Permanently delete the EMI rule agreement

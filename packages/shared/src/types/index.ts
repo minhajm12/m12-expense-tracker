@@ -93,6 +93,7 @@ export interface UserProfile {
     dateFormat?: string;
     notifyDueDates?: boolean;
     notifyBudgetAlerts?: boolean;
+    notifications?: NotificationPreferences;
   };
   modulePreferences?: ModulePreferences;
 }
@@ -1339,6 +1340,87 @@ export interface GroceryListResponse {
   totalCount: number;
   pendingCount: number;
   purchasedCount: number;
+}
+
+// ==========================================
+// CENTRALIZED NOTIFICATION TYPES
+// ==========================================
+
+export type NotificationType =
+  | 'reminder'
+  | 'overdue'
+  | 'payment'
+  | 'investment'
+  | 'security'
+  | 'account'
+  | 'system';
+
+export type NotificationPriority = 'low' | 'medium' | 'high' | 'critical';
+
+export type NotificationStatus = 'active' | 'resolved' | 'archived';
+
+export type NotificationSourceModule =
+  | 'credit_cards'
+  | 'emi'
+  | 'investments'
+  | 'chit_fund'
+  | 'lending_borrowing'
+  | 'recurring'
+  | 'budgets'
+  | 'profile'
+  | 'security'
+  | 'system';
+
+export interface NotificationPreferences {
+  upcomingReminders: boolean;
+  overdueAlerts: boolean;
+  investmentChitReminders: boolean;
+  lendingBorrowingReminders: boolean;
+  accountSecurityAlerts: boolean;
+  systemNotifications: boolean;
+  creditCardReminderDays: 1 | 3 | 5 | 7;
+  obligationReminderDays: 0 | 1 | 3 | 5;
+}
+
+export const DEFAULT_NOTIFICATION_PREFERENCES: NotificationPreferences = {
+  upcomingReminders: true,
+  overdueAlerts: true,
+  investmentChitReminders: true,
+  lendingBorrowingReminders: true,
+  accountSecurityAlerts: true,
+  systemNotifications: true,
+  creditCardReminderDays: 5,
+  obligationReminderDays: 3,
+};
+
+export interface NotificationItem {
+  id: string;
+  type: NotificationType;
+  category: string;
+  title: string;
+  message: string;
+  priority: NotificationPriority;
+  sourceModule: NotificationSourceModule;
+  sourceRecordId?: string | null;
+  actionUrl?: string | null;
+  isRead: boolean;
+  readAt?: string | null;
+  status: NotificationStatus;
+  resolvedAt?: string | null;
+  scheduledFor?: string | null;
+  metadata?: Record<string, any>;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface NotificationListResponse {
+  notifications: NotificationItem[];
+  unreadCount: number;
+  total: number;
+  page: number;
+  limit: number;
+  totalPages: number;
+  hasMore: boolean;
 }
 
 

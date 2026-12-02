@@ -24,6 +24,7 @@ import {
   recalculateCreditCardOutstanding,
 } from './financial';
 import { getCycleKey } from '../controllers/recurring';
+import { safeNotify, safeResolveNotificationsBySource } from './notification';
 
 export interface HistoricalPaymentInput {
   cycleKey: string;
@@ -479,6 +480,8 @@ export async function recordInvestmentPayment(params: {
     await recalculateCreditCardOutstanding(validatedCreditCardId, userId);
   }
 
+  await safeResolveNotificationsBySource(userId, 'investments', contribution._id.toString());
+
   return { contribution, transaction };
 }
 
@@ -697,6 +700,19 @@ export async function markExternalChitAsWon(params: {
 
   // In external chits, the winner continues paying monthly contributions until the end of the chit duration.
   // We do NOT delete future DUE contributions upon winning!
+
+  await safeNotify({
+    userId,
+    type: 'investment',
+    category: 'investment_won',
+    title: `Chit Won: ${investment.name}`,
+    message: `Chit prize payout of ₹${payoutAmount.toLocaleString('en-IN')} recorded for ${investment.name}.`,
+    priority: 'medium',
+    sourceModule: 'investments',
+    sourceRecordId: investment._id.toString(),
+    actionUrl: `/investments/${investment._id.toString()}`,
+    deduplicationKey: `inv:${investment._id.toString()}:won`,
+  });
 
   return { investment, payoutTransaction };
 }
@@ -923,7 +939,11 @@ export async function resetSingleInvestment(
   // Delete all linked transactions
   await Transaction.deleteMany({ investmentId, userId });
 
-  // Delete all contributions
+  // Delete all contributions (after resolving any active notifications referencing them)
+  const existingContribs = await InvestmentContribution.find({ investmentId, userId }).select('_id');
+  for (const c of existingContribs) {
+    await safeResolveNotificationsBySource(userId, 'investments', c._id.toString());
+  }
   await InvestmentContribution.deleteMany({ investmentId, userId });
 
   // Delete investment document

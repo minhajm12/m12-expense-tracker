@@ -14,6 +14,7 @@ import {
 } from '@finora/shared';
 import { sendSuccess, sendError, AppError } from '../utils/api-response';
 import { recalculateAccountBalance, calculateCashInHand } from '../services/financial';
+import { safeResolveNotificationsBySource } from '../services/notification';
 
 const populateBankAccountNames = async (
   userId: mongoose.Types.ObjectId,
@@ -421,6 +422,8 @@ export const deleteLendingBorrowing = async (req: Request, res: Response): Promi
     await calculateCashInHand(userId);
   }
 
+  await safeResolveNotificationsBySource(userId, 'lending_borrowing', id);
+
   sendSuccess(res, { id }, 'Record deleted successfully');
 };
 
@@ -493,6 +496,10 @@ export const recordRepayment = async (req: Request, res: Response): Promise<void
     } else if (validated.paymentMethod === 'cash') {
       await calculateCashInHand(userId);
     }
+  }
+
+  if (record.status === LendingBorrowingStatus.SETTLED) {
+    await safeResolveNotificationsBySource(userId, 'lending_borrowing', record._id.toString());
   }
 
   const [populated] = await populateBankAccountNames(userId, [record]);

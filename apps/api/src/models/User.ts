@@ -1,7 +1,7 @@
 import mongoose, { Schema, Document, Model } from 'mongoose';
 import bcrypt from 'bcryptjs';
 import crypto from 'crypto';
-import { UserRole } from '@finora/shared';
+import { UserRole, NotificationPreferences, DEFAULT_NOTIFICATION_PREFERENCES } from '@finora/shared';
 
 export interface IUserPreferences {
   theme: 'light' | 'dark' | 'system';
@@ -10,6 +10,7 @@ export interface IUserPreferences {
   notifyBudgetAlerts: boolean;
   incomeCategories?: string[];
   expenseCategories?: string[];
+  notifications?: NotificationPreferences;
 }
 
 export interface IModulePreferences {
@@ -88,6 +89,16 @@ const UserPreferencesSchema = new Schema<IUserPreferences>(
     expenseCategories: {
       type: [String],
       default: [],
+    },
+    notifications: {
+      upcomingReminders: { type: Boolean, default: DEFAULT_NOTIFICATION_PREFERENCES.upcomingReminders },
+      overdueAlerts: { type: Boolean, default: DEFAULT_NOTIFICATION_PREFERENCES.overdueAlerts },
+      investmentChitReminders: { type: Boolean, default: DEFAULT_NOTIFICATION_PREFERENCES.investmentChitReminders },
+      lendingBorrowingReminders: { type: Boolean, default: DEFAULT_NOTIFICATION_PREFERENCES.lendingBorrowingReminders },
+      accountSecurityAlerts: { type: Boolean, default: DEFAULT_NOTIFICATION_PREFERENCES.accountSecurityAlerts },
+      systemNotifications: { type: Boolean, default: DEFAULT_NOTIFICATION_PREFERENCES.systemNotifications },
+      creditCardReminderDays: { type: Number, enum: [1, 3, 5, 7], default: DEFAULT_NOTIFICATION_PREFERENCES.creditCardReminderDays },
+      obligationReminderDays: { type: Number, enum: [0, 1, 3, 5], default: DEFAULT_NOTIFICATION_PREFERENCES.obligationReminderDays },
     },
   },
   { _id: false }

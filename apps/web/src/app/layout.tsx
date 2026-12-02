@@ -2,6 +2,7 @@ import type { Metadata } from 'next';
 import './globals.css';
 import { ThemeProvider } from '@/components/theme-provider';
 import { AuthProvider } from '@/lib/auth-context';
+import { NotificationsProvider } from '@/lib/notifications';
 import { Toaster } from '@/components/ui/toast';
 import { AppLayout } from '@/components/layout/app-layout';
 
@@ -30,7 +31,7 @@ export default function RootLayout({
         <link rel="preconnect" href="https://fonts.googleapis.com" />
         <link rel="preconnect" href="https://fonts.gstatic.com" crossOrigin="anonymous" />
         <link
-          href="https://fonts.googleapis.com/css2?family=Google+Sans:ital,wght@0,400;0,500;0,600;0,700;1,400;1,500;1,700&family=Google+Sans+Text:ital,wght@0,400;0,500;0,700;1,400;1,500;1,700&display=swap"
+          href="https://fonts.googleapis.com/css2?family=Google+Sans:ital,wght@0,400;0,500;0,600;0,700;1,400;1,500;1,700&family=Google+Sans+Text:ital,wght@0,400;0,500;0,700;1,400;1,500;1,700&family=Share+Tech+Mono&display=swap"
           rel="stylesheet"
         />
       </head>
@@ -42,8 +43,10 @@ export default function RootLayout({
           disableTransitionOnChange
         >
           <AuthProvider>
-            <AppLayout>{children}</AppLayout>
-            <Toaster />
+            <NotificationsProvider>
+              <AppLayout>{children}</AppLayout>
+              <Toaster />
+            </NotificationsProvider>
           </AuthProvider>
         </ThemeProvider>
       </body>
