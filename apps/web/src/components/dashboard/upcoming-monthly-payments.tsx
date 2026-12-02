@@ -182,7 +182,7 @@ export function UpcomingMonthlyPayments() {
 
       <CardContent className="p-5 space-y-6">
         {/* Summary Cards */}
-        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-6 gap-3">
+        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 xl:grid-cols-6 gap-3">
           {/* Total Expected Payments */}
           <div className="p-3.5 rounded-xl border border-border bg-muted/30">
             <p className="text-[10px] font-semibold uppercase tracking-wider text-muted-foreground">
@@ -287,17 +287,15 @@ export function UpcomingMonthlyPayments() {
             <button
               key={tab.id}
               onClick={() => setFilterTab(tab.id as any)}
-              className={`px-2.5 py-1 rounded-lg text-xs font-semibold flex items-center gap-1.5 transition-all ${
-                filterTab === tab.id
+              className={`px-2.5 py-1 rounded-lg text-xs font-semibold flex items-center gap-1.5 transition-all ${filterTab === tab.id
                   ? 'bg-primary text-primary-foreground shadow-sm'
                   : 'text-muted-foreground hover:bg-muted/60'
-              }`}
+                }`}
             >
               <span>{tab.label}</span>
               <span
-                className={`px-1.5 py-0.2 rounded-full text-[10px] ${
-                  filterTab === tab.id ? 'bg-primary-foreground/20 text-primary-foreground' : 'bg-muted text-muted-foreground'
-                }`}
+                className={`px-1.5 py-0.2 rounded-full text-[10px] ${filterTab === tab.id ? 'bg-primary-foreground/20 text-primary-foreground' : 'bg-muted text-muted-foreground'
+                  }`}
               >
                 {tab.count}
               </span>
@@ -323,19 +321,17 @@ export function UpcomingMonthlyPayments() {
               return (
                 <div
                   key={`${item.type}-${item.id}`}
-                  className={`flex items-center justify-between p-3 rounded-xl border text-xs transition-all ${
-                    isPaid ? 'border-emerald-500/25 bg-emerald-500/5' : 'border-border bg-card/60 hover:border-border/80'
-                  }`}
+                  className={`flex items-center justify-between p-3 rounded-xl border text-xs transition-all ${isPaid ? 'border-emerald-500/25 bg-emerald-500/5' : 'border-border bg-card/60 hover:border-border/80'
+                    }`}
                 >
                   <div className="flex items-center gap-3">
                     <div
-                      className={`h-8 w-8 rounded-lg flex items-center justify-center shrink-0 ${
-                        item.type === 'emi'
+                      className={`h-8 w-8 rounded-lg flex items-center justify-center shrink-0 ${item.type === 'emi'
                           ? 'bg-amber-500/10 text-amber-500'
                           : item.type === 'investment'
-                          ? 'bg-purple-500/10 text-purple-500'
-                          : 'bg-blue-500/10 text-blue-500'
-                      }`}
+                            ? 'bg-purple-500/10 text-purple-500'
+                            : 'bg-blue-500/10 text-blue-500'
+                        }`}
                     >
                       {item.type === 'emi' ? (
                         <Landmark className="h-4 w-4" />
@@ -410,8 +406,8 @@ export function UpcomingMonthlyPayments() {
                             item.type === 'emi'
                               ? `/emi?pay=${item.ruleId}&occurrence=${item.occurrenceKey}`
                               : item.type === 'investment'
-                              ? `/investments/${item.ruleId}`
-                              : '/recurring'
+                                ? `/investments/${item.ruleId}`
+                                : '/recurring'
                           }
                         >
                           <Button size="sm" variant="outline" className="h-7 text-[11px] px-2 font-semibold">

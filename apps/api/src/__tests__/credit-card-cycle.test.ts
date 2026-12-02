@@ -689,5 +689,56 @@ describe('Credit Card Cycle, Outstanding Separation & Details Test Suite', () =>
       const activeIds = listRes.body.data.map((c: any) => c.id);
       expect(activeIds).not.toContain(cardWithTxId);
     });
+
+    it('exposes previousClosingDate and previousPaymentDueDate with card-specific grace period on list, get, and details APIs', async () => {
+      // Create a card with closingDay=20 and gracePeriodDays=20
+      const createRes = await request(app)
+        .post('/api/v1/credit-cards')
+        .set('Cookie', userCookieA)
+        .send({
+          cardNickname: 'Cycle Dates Verification Card',
+          issuingBank: 'Axis Bank',
+          network: CreditCardNetwork.VISA,
+          creditLimit: 100000,
+          billingCycleClosingDay: 20,
+          gracePeriodDays: 20,
+        });
+      expect(createRes.status).toBe(201);
+      const cardId = createRes.body.data.id;
+
+      // 1. Check list API
+      const listRes = await request(app).get('/api/v1/credit-cards').set('Cookie', userCookieA);
+      expect(listRes.status).toBe(200);
+      const listedCard = listRes.body.data.find((c: any) => c.id === cardId);
+      expect(listedCard).toBeDefined();
+      expect(listedCard.previousClosingDate).toBeDefined();
+      expect(listedCard.previousPaymentDueDate).toBeDefined();
+      expect(listedCard.nextClosingDate).toBeDefined();
+      expect(listedCard.nextPaymentDueDate).toBeDefined();
+
+      // Verify exact 20-day difference between previousClosingDate and previousPaymentDueDate
+      const prevClosing = new Date(listedCard.previousClosingDate);
+      const prevDue = new Date(listedCard.previousPaymentDueDate);
+      const diffDaysPrev = Math.round((prevDue.getTime() - prevClosing.getTime()) / (1000 * 60 * 60 * 24));
+      expect(diffDaysPrev).toBe(20);
+
+      // Verify exact 20-day difference between nextClosingDate and nextPaymentDueDate
+      const nextClosing = new Date(listedCard.nextClosingDate);
+      const nextDue = new Date(listedCard.nextPaymentDueDate);
+      const diffDaysNext = Math.round((nextDue.getTime() - nextClosing.getTime()) / (1000 * 60 * 60 * 24));
+      expect(diffDaysNext).toBe(20);
+
+      // 2. Check getById API
+      const getRes = await request(app).get(`/api/v1/credit-cards/${cardId}`).set('Cookie', userCookieA);
+      expect(getRes.status).toBe(200);
+      expect(getRes.body.data.previousClosingDate).toBe(listedCard.previousClosingDate);
+      expect(getRes.body.data.previousPaymentDueDate).toBe(listedCard.previousPaymentDueDate);
+
+      // 3. Check details API
+      const detailsRes = await request(app).get(`/api/v1/credit-cards/${cardId}/details`).set('Cookie', userCookieA);
+      expect(detailsRes.status).toBe(200);
+      expect(detailsRes.body.data.card.previousClosingDate).toBe(listedCard.previousClosingDate);
+      expect(detailsRes.body.data.card.previousPaymentDueDate).toBe(listedCard.previousPaymentDueDate);
+    });
   });
 });

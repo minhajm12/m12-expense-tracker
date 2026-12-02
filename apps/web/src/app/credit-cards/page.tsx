@@ -52,6 +52,15 @@ import {
 import { emitDataChange, useDataSync } from '@/lib/data-sync';
 import { cachedFetch, getCachedData } from '@/lib/api-cache';
 
+function formatCycleDate(dateStr?: string): string {
+  if (!dateStr) return '—';
+  return new Date(dateStr).toLocaleDateString('en-IN', {
+    day: 'numeric',
+    month: 'short',
+    year: 'numeric',
+  });
+}
+
 export default function CreditCardsPage() {
   const router = useRouter();
   const { user, isAuthenticated } = useAuth();
@@ -548,7 +557,7 @@ export default function CreditCardsPage() {
 
                   {/* Balances & Utilization */}
                   <div className="space-y-3 pt-2 border-t border-slate-800">
-                    <div className="flex items-end justify-between">
+                    <div className="flex flex-wrap items-end justify-between gap-2">
                       <div>
                         <p className="text-[11px] text-slate-400 uppercase font-semibold">Current Outstanding</p>
                         <p className="text-2xl font-black text-[#CC0000]">
@@ -604,14 +613,64 @@ export default function CreditCardsPage() {
                         />
                       </div>
                     </div>
+
+                    {/* Billing Information: Previous Cycle & Current Cycle Dates */}
+                    <div className="rounded-xl bg-slate-900/75 border border-slate-800/90 p-2.5 space-y-2 text-[11px]">
+                      <div className="flex items-center justify-between text-[10px] uppercase tracking-wider text-slate-400 font-semibold border-b border-slate-800/80 pb-1">
+                        <span className="flex items-center gap-1">
+                          <Calendar className="h-3 w-3 text-purple-400" />
+                          Billing Information
+                        </span>
+                        <span className="text-slate-400">Grace: {c.gracePeriodDays ?? 15}d</span>
+                      </div>
+                      <div className="grid grid-cols-1 xsm:grid-cols-2 gap-2">
+                        {/* Previous Cycle */}
+                        <div className="space-y-0.5 rounded-lg bg-black/40 p-2 border border-slate-800/70">
+                          <span className="text-[10px] uppercase tracking-wider font-semibold text-slate-400 block">
+                            Previous Cycle
+                          </span>
+                          <div className="flex items-center justify-between gap-1 text-slate-300">
+                            <span className="text-[10px] text-slate-400">Closing:</span>
+                            <span className="font-mono font-semibold text-slate-200 whitespace-nowrap">
+                              {formatCycleDate(c.previousClosingDate)}
+                            </span>
+                          </div>
+                          <div className="flex items-center justify-between gap-1 text-slate-300">
+                            <span className="text-[10px] text-slate-400">Due:</span>
+                            <span className="font-mono font-semibold text-amber-300 whitespace-nowrap">
+                              {formatCycleDate(c.previousPaymentDueDate)}
+                            </span>
+                          </div>
+                        </div>
+
+                        {/* Current Cycle */}
+                        <div className="space-y-0.5 rounded-lg bg-purple-950/20 p-2 border border-purple-500/25">
+                          <span className="text-[10px] uppercase tracking-wider font-semibold text-purple-300 block">
+                            Current Cycle
+                          </span>
+                          <div className="flex items-center justify-between gap-1 text-slate-300">
+                            <span className="text-[10px] text-slate-400">Closing:</span>
+                            <span className="font-mono font-semibold text-white whitespace-nowrap">
+                              {formatCycleDate(c.nextClosingDate)}
+                            </span>
+                          </div>
+                          <div className="flex items-center justify-between gap-1 text-slate-300">
+                            <span className="text-[10px] text-slate-400">Due:</span>
+                            <span className="font-mono font-semibold text-emerald-300 whitespace-nowrap">
+                              {formatCycleDate(c.nextPaymentDueDate)}
+                            </span>
+                          </div>
+                        </div>
+                      </div>
+                    </div>
                   </div>
                 </div>
 
-                {/* Cycle & Due Date Footer */}
-                <div className="flex items-center justify-between text-xs text-slate-400 pt-3 mt-2 border-t border-slate-800/60">
+                {/* Cycle & Action Footer */}
+                <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-slate-400 pt-3 mt-2 border-t border-slate-800/60">
                   <span className="flex items-center gap-1 text-[11px]">
-                    <Calendar className="h-3.5 w-3.5" />
-                    Closes: {c.billingCycleClosingDay}th | Grace: {c.gracePeriodDays ?? 15}d | Due: {c.nextPaymentDueDate ? new Date(c.nextPaymentDueDate).toLocaleDateString('en-IN', { day: 'numeric', month: 'short' }) : `${c.gracePeriodDays ?? 15} days after closing`}
+                    <Calendar className="h-3.5 w-3.5 shrink-0" />
+                    Closes {c.billingCycleClosingDay}th monthly
                   </span>
                   <div className="flex items-center space-x-3">
                     <button

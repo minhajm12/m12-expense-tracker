@@ -78,7 +78,17 @@ export const changePasswordSchema = z.object({
 });
 
 export const updateProfileSchema = z.object({
-  fullName: z.string().min(2).max(100).optional(),
+  fullName: z.string().trim().min(2, 'Full name must be at least 2 characters').max(100, 'Full name cannot exceed 100 characters').optional(),
+  phoneNumber: z
+    .union([
+      z
+        .string()
+        .trim()
+        .regex(/^\+?[0-9\s\-()]{7,20}$/, 'Please enter a valid phone number (7-20 digits)'),
+      z.literal(''),
+      z.null(),
+    ])
+    .optional(),
   currency: z.string().length(3).optional(),
   preferences: z
     .object({
@@ -88,6 +98,14 @@ export const updateProfileSchema = z.object({
       notifyBudgetAlerts: z.boolean().optional(),
     })
     .optional(),
+});
+
+export const requestEmailChangeSchema = z.object({
+  newEmail: z.string().email('Please enter a valid email address').toLowerCase().trim(),
+});
+
+export const verifyEmailChangeSchema = z.object({
+  otp: z.string().trim().regex(/^\d{6}$/, 'Verification code must be 6 digits'),
 });
 
 // ==========================================

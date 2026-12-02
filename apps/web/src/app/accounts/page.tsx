@@ -195,10 +195,10 @@ export default function AccountsPage() {
           cashAdjType === 'set_balance'
             ? 'Cash in Hand opening balance set successfully'
             : cashAdjType === 'add_cash'
-            ? (cashAddSource === 'bank_account'
+              ? (cashAddSource === 'bank_account'
                 ? 'Cash withdrawal from bank recorded successfully'
                 : 'Cash received into Cash in Hand')
-            : 'Cash withdrawn from Cash in Hand'
+              : 'Cash withdrawn from Cash in Hand'
         );
         setTotalCashSummary(json.data);
         setShowCashModal(false);
@@ -518,7 +518,7 @@ export default function AccountsPage() {
           )}
 
           {/* Main Key Figures Grid */}
-          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-4">
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 2xl:grid-cols-5 gap-4">
             {/* Total Personal Available Balance */}
             <div className="p-4 rounded-xl bg-muted/20 border border-border space-y-1">
               <p className="text-xs font-semibold uppercase tracking-wider text-muted-foreground flex items-center justify-between">
@@ -615,7 +615,7 @@ export default function AccountsPage() {
             <p className="text-xs font-medium text-muted-foreground mb-3 uppercase tracking-wider">
               Component Balances Breakdown
             </p>
-            <div className="grid grid-cols-2 sm:grid-cols-4 lg:grid-cols-4 gap-3 text-sm">
+            <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-3 xl:grid-cols-4 gap-3 text-sm">
               <div className="flex flex-col p-3 rounded-lg bg-card border border-border">
                 <span className="text-xs text-muted-foreground">Total Liquid Bank (B)</span>
                 <span className="font-semibold font-mono text-base mt-0.5">
@@ -780,10 +780,10 @@ export default function AccountsPage() {
               <p className="text-sm font-medium text-foreground mt-1.5">
                 {totalCashSummary?.latestAdjustmentDate
                   ? new Date(totalCashSummary.latestAdjustmentDate).toLocaleDateString('en-IN', {
-                      day: 'numeric',
-                      month: 'short',
-                      year: 'numeric',
-                    })
+                    day: 'numeric',
+                    month: 'short',
+                    year: 'numeric',
+                  })
                   : 'Configured'}
               </p>
               <p className="text-[11px] text-muted-foreground mt-0.5">
@@ -810,7 +810,7 @@ export default function AccountsPage() {
           onAction={() => setShowAddModal(true)}
         />
       ) : (
-        <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 2xl:grid-cols-4 gap-5">
+        <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-2 xl:grid-cols-3 2xl:grid-cols-4 gap-5">
           {accounts.map((acc) => (
             <Card key={acc.id} className="relative overflow-hidden group hover:border-primary/50 transition-all">
               <div
@@ -859,11 +859,10 @@ export default function AccountsPage() {
                           <div className="p-3 rounded-lg bg-muted/40 border border-border/70 space-y-2">
                             <div className="flex items-center justify-between text-xs">
                               <span className="text-muted-foreground font-medium">Personal Available Balance:</span>
-                              <span className={`font-bold font-mono ${
-                                personalAvail >= 0
+                              <span className={`font-bold font-mono ${personalAvail >= 0
                                   ? 'text-[#05A100]'
                                   : 'text-[#CC0000]'
-                              }`}>
+                                }`}>
                                 {formatCurrency(
                                   personalAvail,
                                   acc.currency
@@ -1327,261 +1326,255 @@ export default function AccountsPage() {
               </span>
             </div>
 
-                {/* Adjustment Type Selector */}
-                <div className="space-y-1.5">
-                  <label className="text-xs font-semibold uppercase tracking-wider text-muted-foreground">
-                    Action Type *
-                  </label>
-                  <div className="grid grid-cols-3 gap-2">
-                    <button
-                      type="button"
-                      onClick={() => setCashAdjType('add_cash')}
-                      className={`flex flex-col items-center justify-center p-2.5 rounded-lg border text-xs font-semibold transition-all ${
-                        cashAdjType === 'add_cash'
-                          ? 'border-emerald-500 bg-emerald-500/15 text-emerald-400 shadow-sm'
-                          : 'border-border bg-card text-muted-foreground hover:bg-muted/40'
-                      }`}
-                    >
-                      <Plus className="h-4 w-4 mb-1" />
-                      <span>Add Cash</span>
-                      <span className="text-[10px] font-normal opacity-80">ATM / Deposit</span>
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => setCashAdjType('remove_cash')}
-                      className={`flex flex-col items-center justify-center p-2.5 rounded-lg border text-xs font-semibold transition-all ${
-                        cashAdjType === 'remove_cash'
-                          ? 'border-amber-500 bg-amber-500/15 text-amber-400 shadow-sm'
-                          : 'border-border bg-card text-muted-foreground hover:bg-muted/40'
-                      }`}
-                    >
-                      <ArrowUpRight className="h-4 w-4 mb-1" />
-                      <span>Remove Cash</span>
-                      <span className="text-[10px] font-normal opacity-80">Spend / Bank</span>
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setCashAdjType('set_balance');
-                        setCashAdjAmount((totalCashSummary?.openingCashBalance ?? 0).toString());
-                      }}
-                      className={`flex flex-col items-center justify-center p-2.5 rounded-lg border text-xs font-semibold transition-all ${
-                        cashAdjType === 'set_balance'
-                          ? 'border-primary bg-primary/15 text-primary shadow-sm'
-                          : 'border-border bg-card text-muted-foreground hover:bg-muted/40'
-                      }`}
-                    >
-                      <Pencil className="h-4 w-4 mb-1" />
-                      <span>Set Opening</span>
-                      <span className="text-[10px] font-normal opacity-80">Baseline</span>
-                    </button>
-                  </div>
-                </div>
-
-                {/* Cash Funding Source (Only for Add Cash) */}
-                {cashAdjType === 'add_cash' && (
-                  <div className="space-y-2 p-3 rounded-xl border border-emerald-500/30 bg-emerald-500/5">
-                    <label className="text-xs font-semibold uppercase tracking-wider text-emerald-400">
-                      Cash Funding Source *
-                    </label>
-                    <div className="grid grid-cols-2 gap-2">
-                      <button
-                        type="button"
-                        onClick={() => setCashAddSource('bank_account')}
-                        className={`flex flex-col p-2.5 rounded-lg border text-left transition-all ${
-                          cashAddSource === 'bank_account'
-                            ? 'border-emerald-500 bg-emerald-500/15 text-emerald-400 shadow-sm font-semibold'
-                            : 'border-border bg-card text-muted-foreground hover:bg-muted/40'
-                        }`}
-                      >
-                        <div className="flex items-center gap-1.5 mb-1">
-                          <Landmark className="h-4 w-4" />
-                          <span className="text-xs">From Bank Account</span>
-                        </div>
-                        <span className="text-[10px] font-normal opacity-80">Cash Withdrawal (ATM / Branch)</span>
-                      </button>
-
-                      <button
-                        type="button"
-                        onClick={() => setCashAddSource('person')}
-                        className={`flex flex-col p-2.5 rounded-lg border text-left transition-all ${
-                          cashAddSource === 'person'
-                            ? 'border-emerald-500 bg-emerald-500/15 text-emerald-400 shadow-sm font-semibold'
-                            : 'border-border bg-card text-muted-foreground hover:bg-muted/40'
-                        }`}
-                      >
-                        <div className="flex items-center gap-1.5 mb-1">
-                          <Plus className="h-4 w-4" />
-                          <span className="text-xs">Cash In by Person</span>
-                        </div>
-                        <span className="text-[10px] font-normal opacity-80">Direct cash (0 bank impact)</span>
-                      </button>
-                    </div>
-
-                    {cashAddSource === 'bank_account' && (
-                      <div className="space-y-1.5 pt-1">
-                        <label className="text-[11px] font-medium text-muted-foreground uppercase tracking-wider">
-                          Select Debited Bank Account *
-                        </label>
-                        <Select
-                          value={cashAddBankId}
-                          onValueChange={setCashAddBankId}
-                        >
-                          <SelectTrigger className="h-9 text-xs">
-                            <SelectValue placeholder="Select Bank Account *" />
-                          </SelectTrigger>
-                          <SelectContent>
-                            {accounts.map((a) => (
-                              <SelectItem key={a.id} value={a.id}>
-                                {a.accountName} (Balance: ₹{a.currentBalance.toLocaleString()})
-                              </SelectItem>
-                            ))}
-                          </SelectContent>
-                        </Select>
-                        <p className="text-[10px] text-muted-foreground">
-                          Debits this bank account and credits Cash in Hand. Recorded as an internal transfer with ₹0 impact on income, expense, or total tracked assets.
-                        </p>
-                      </div>
-                    )}
-
-                    {cashAddSource === 'person' && (
-                      <div className="space-y-1.5 pt-1">
-                        <label className="text-[11px] font-medium text-muted-foreground uppercase tracking-wider">
-                          Person / Cash Provider Name *
-                        </label>
-                        <input
-                          type="text"
-                          placeholder="e.g. John Doe, Cash gift, Manual deposit..."
-                          value={cashAddPersonName}
-                          onChange={(e) => setCashAddPersonName(e.target.value)}
-                          className="flex h-9 w-full rounded-lg border border-input bg-background px-3 py-1.5 text-xs focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring"
-                        />
-                        <p className="text-[10px] text-muted-foreground">
-                          Credits Cash in Hand directly. No bank account is debited.
-                        </p>
-                      </div>
-                    )}
-                  </div>
-                )}
-
-                {/* Amount */}
-                <div className="space-y-1.5">
-                  <label className="text-xs font-semibold uppercase tracking-wider text-muted-foreground">
-                    {cashAdjType === 'set_balance' ? 'Opening Cash Amount (₹) *' : 'Amount (₹) *'}
-                  </label>
-                  <input
-                    type="number"
-                    step="0.01"
-                    min="0"
-                    placeholder="0.00"
-                    className="flex h-10 w-full rounded-lg border border-input bg-background px-3 py-2 text-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring font-mono font-bold"
-                    value={cashAdjAmount}
-                    onChange={(e) => setCashAdjAmount(e.target.value)}
-                    required
-                  />
-                  {cashAdjType === 'remove_cash' && parseFloat(cashAdjAmount) > (totalCashSummary?.personalCashInHand ?? totalCashSummary?.cashInHand ?? 0) && (
-                    <p className="text-[11px] text-destructive flex items-center gap-1 font-medium">
-                      <AlertTriangle className="h-3 w-3 shrink-0" />
-                      Amount exceeds current available Cash in Hand (₹{(totalCashSummary?.personalCashInHand ?? totalCashSummary?.cashInHand ?? 0).toLocaleString()})
-                    </p>
-                  )}
-                </div>
-
-                {/* Date */}
-                <div className="space-y-1.5">
-                  <label className="text-xs font-semibold uppercase tracking-wider text-muted-foreground">
-                    Date *
-                  </label>
-                  <DatePicker
-                    value={cashAdjDate}
-                    onChange={setCashAdjDate}
-                  />
-                </div>
-
-                {/* Description */}
-                <div className="space-y-1.5">
-                  <label className="text-xs font-semibold uppercase tracking-wider text-muted-foreground">
-                    Description / Note (Optional)
-                  </label>
-                  <input
-                    type="text"
-                    placeholder={
-                      cashAdjType === 'add_cash'
-                        ? 'e.g. Withdrew ₹2,000 from ATM'
-                        : cashAdjType === 'remove_cash'
-                        ? 'e.g. Paid cash for groceries'
-                        : 'Starting cash in wallet'
-                    }
-                    className="flex h-10 w-full rounded-lg border border-input bg-background px-3 py-2 text-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
-                    value={cashAdjDescription}
-                    onChange={(e) => setCashAdjDescription(e.target.value)}
-                  />
-                </div>
-
-                {/* Recent Adjustments Audit Trail */}
-                {totalCashSummary?.adjustments && totalCashSummary.adjustments.length > 0 && (
-                  <div className="pt-3 border-t border-border space-y-2">
-                    <span className="text-xs font-semibold uppercase tracking-wider text-muted-foreground flex items-center gap-1.5">
-                      <History className="h-3.5 w-3.5" />
-                      Recent Cash Adjustments ({totalCashSummary.adjustments.length})
-                    </span>
-                    <div className="space-y-1.5 max-h-36 overflow-y-auto pr-1">
-                      {totalCashSummary.adjustments.slice(-5).reverse().map((adj, i) => (
-                        <div
-                          key={adj.id || i}
-                          className="flex items-center justify-between p-2 rounded-lg bg-muted/30 border border-border/50 text-xs"
-                        >
-                          <div className="flex items-center gap-2">
-                            <Badge
-                              variant="outline"
-                              className={`text-[10px] font-medium ${
-                                adj.type === 'add_cash'
-                                  ? 'bg-emerald-500/10 text-emerald-400 border-emerald-500/30'
-                                  : adj.type === 'remove_cash'
-                                  ? 'bg-amber-500/10 text-amber-400 border-amber-500/30'
-                                  : 'bg-primary/10 text-primary border-primary/30'
-                              }`}
-                            >
-                              {adj.type === 'add_cash' ? '+ Added' : adj.type === 'remove_cash' ? '- Withdrawn' : 'Opening'}
-                            </Badge>
-                            <span className="text-muted-foreground text-[11px] truncate max-w-[140px]">
-                              {adj.description || (adj.type === 'set_balance' ? 'Opening balance' : 'Manual adjustment')}
-                            </span>
-                          </div>
-                          <div className="text-right">
-                            <span className="font-mono font-semibold text-foreground">
-                              {formatCurrency(adj.amount, user?.currency || 'INR')}
-                            </span>
-                            <span className="text-[10px] text-muted-foreground block">
-                              {new Date(adj.date).toLocaleDateString('en-IN', { day: 'numeric', month: 'short' })}
-                            </span>
-                          </div>
-                        </div>
-                      ))}
-                    </div>
-                  </div>
-                )}
-
-              <DialogFooter className="pt-4 border-t border-border">
-                <Button type="button" variant="outline" onClick={() => setShowCashModal(false)}>
-                  Cancel
-                </Button>
-                <Button
-                  type="submit"
-                  isLoading={submitting}
-                  disabled={
-                    submitting ||
-                    (cashAdjType === 'remove_cash' &&
-                      parseFloat(cashAdjAmount) >
-                        (totalCashSummary?.personalCashInHand ?? totalCashSummary?.cashInHand ?? 0))
-                  }
+            {/* Adjustment Type Selector */}
+            <div className="space-y-1.5">
+              <label className="text-xs font-semibold uppercase tracking-wider text-muted-foreground">
+                Action Type *
+              </label>
+              <div className="grid grid-cols-3 gap-2">
+                <button
+                  type="button"
+                  onClick={() => setCashAdjType('add_cash')}
+                  className={`flex flex-col items-center justify-center p-2.5 rounded-lg border text-xs font-semibold transition-all ${cashAdjType === 'add_cash'
+                      ? 'border-emerald-500 bg-emerald-500/15 text-emerald-400 shadow-sm'
+                      : 'border-border bg-card text-muted-foreground hover:bg-muted/40'
+                    }`}
                 >
-                  Confirm Adjustment
-                </Button>
-              </DialogFooter>
-            </form>
-          </DialogContent>
-        </Dialog>
+                  <Plus className="h-4 w-4 mb-1" />
+                  <span>Add Cash</span>
+                  <span className="text-[10px] font-normal opacity-80">ATM / Deposit</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setCashAdjType('remove_cash')}
+                  className={`flex flex-col items-center justify-center p-2.5 rounded-lg border text-xs font-semibold transition-all ${cashAdjType === 'remove_cash'
+                      ? 'border-amber-500 bg-amber-500/15 text-amber-400 shadow-sm'
+                      : 'border-border bg-card text-muted-foreground hover:bg-muted/40'
+                    }`}
+                >
+                  <ArrowUpRight className="h-4 w-4 mb-1" />
+                  <span>Remove Cash</span>
+                  <span className="text-[10px] font-normal opacity-80">Spend / Bank</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setCashAdjType('set_balance');
+                    setCashAdjAmount((totalCashSummary?.openingCashBalance ?? 0).toString());
+                  }}
+                  className={`flex flex-col items-center justify-center p-2.5 rounded-lg border text-xs font-semibold transition-all ${cashAdjType === 'set_balance'
+                      ? 'border-primary bg-primary/15 text-primary shadow-sm'
+                      : 'border-border bg-card text-muted-foreground hover:bg-muted/40'
+                    }`}
+                >
+                  <Pencil className="h-4 w-4 mb-1" />
+                  <span>Set Opening</span>
+                  <span className="text-[10px] font-normal opacity-80">Baseline</span>
+                </button>
+              </div>
+            </div>
+
+            {/* Cash Funding Source (Only for Add Cash) */}
+            {cashAdjType === 'add_cash' && (
+              <div className="space-y-2 p-3 rounded-xl border border-emerald-500/30 bg-emerald-500/5">
+                <label className="text-xs font-semibold uppercase tracking-wider text-emerald-400">
+                  Cash Funding Source *
+                </label>
+                <div className="grid grid-cols-2 gap-2">
+                  <button
+                    type="button"
+                    onClick={() => setCashAddSource('bank_account')}
+                    className={`flex flex-col p-2.5 rounded-lg border text-left transition-all ${cashAddSource === 'bank_account'
+                        ? 'border-emerald-500 bg-emerald-500/15 text-emerald-400 shadow-sm font-semibold'
+                        : 'border-border bg-card text-muted-foreground hover:bg-muted/40'
+                      }`}
+                  >
+                    <div className="flex items-center gap-1.5 mb-1">
+                      <Landmark className="h-4 w-4" />
+                      <span className="text-xs">From Bank Account</span>
+                    </div>
+                    <span className="text-[10px] font-normal opacity-80">Cash Withdrawal (ATM / Branch)</span>
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={() => setCashAddSource('person')}
+                    className={`flex flex-col p-2.5 rounded-lg border text-left transition-all ${cashAddSource === 'person'
+                        ? 'border-emerald-500 bg-emerald-500/15 text-emerald-400 shadow-sm font-semibold'
+                        : 'border-border bg-card text-muted-foreground hover:bg-muted/40'
+                      }`}
+                  >
+                    <div className="flex items-center gap-1.5 mb-1">
+                      <Plus className="h-4 w-4" />
+                      <span className="text-xs">Cash In by Person</span>
+                    </div>
+                    <span className="text-[10px] font-normal opacity-80">Direct cash (0 bank impact)</span>
+                  </button>
+                </div>
+
+                {cashAddSource === 'bank_account' && (
+                  <div className="space-y-1.5 pt-1">
+                    <label className="text-[11px] font-medium text-muted-foreground uppercase tracking-wider">
+                      Select Debited Bank Account *
+                    </label>
+                    <Select
+                      value={cashAddBankId}
+                      onValueChange={setCashAddBankId}
+                    >
+                      <SelectTrigger className="h-9 text-xs">
+                        <SelectValue placeholder="Select Bank Account *" />
+                      </SelectTrigger>
+                      <SelectContent>
+                        {accounts.map((a) => (
+                          <SelectItem key={a.id} value={a.id}>
+                            {a.accountName} (Balance: ₹{a.currentBalance.toLocaleString()})
+                          </SelectItem>
+                        ))}
+                      </SelectContent>
+                    </Select>
+                    <p className="text-[10px] text-muted-foreground">
+                      Debits this bank account and credits Cash in Hand. Recorded as an internal transfer with ₹0 impact on income, expense, or total tracked assets.
+                    </p>
+                  </div>
+                )}
+
+                {cashAddSource === 'person' && (
+                  <div className="space-y-1.5 pt-1">
+                    <label className="text-[11px] font-medium text-muted-foreground uppercase tracking-wider">
+                      Person / Cash Provider Name *
+                    </label>
+                    <input
+                      type="text"
+                      placeholder="e.g. John Doe, Cash gift, Manual deposit..."
+                      value={cashAddPersonName}
+                      onChange={(e) => setCashAddPersonName(e.target.value)}
+                      className="flex h-9 w-full rounded-lg border border-input bg-background px-3 py-1.5 text-xs focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring"
+                    />
+                    <p className="text-[10px] text-muted-foreground">
+                      Credits Cash in Hand directly. No bank account is debited.
+                    </p>
+                  </div>
+                )}
+              </div>
+            )}
+
+            {/* Amount */}
+            <div className="space-y-1.5">
+              <label className="text-xs font-semibold uppercase tracking-wider text-muted-foreground">
+                {cashAdjType === 'set_balance' ? 'Opening Cash Amount (₹) *' : 'Amount (₹) *'}
+              </label>
+              <input
+                type="number"
+                step="0.01"
+                min="0"
+                placeholder="0.00"
+                className="flex h-10 w-full rounded-lg border border-input bg-background px-3 py-2 text-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring font-mono font-bold"
+                value={cashAdjAmount}
+                onChange={(e) => setCashAdjAmount(e.target.value)}
+                required
+              />
+              {cashAdjType === 'remove_cash' && parseFloat(cashAdjAmount) > (totalCashSummary?.personalCashInHand ?? totalCashSummary?.cashInHand ?? 0) && (
+                <p className="text-[11px] text-destructive flex items-center gap-1 font-medium">
+                  <AlertTriangle className="h-3 w-3 shrink-0" />
+                  Amount exceeds current available Cash in Hand (₹{(totalCashSummary?.personalCashInHand ?? totalCashSummary?.cashInHand ?? 0).toLocaleString()})
+                </p>
+              )}
+            </div>
+
+            {/* Date */}
+            <div className="space-y-1.5">
+              <label className="text-xs font-semibold uppercase tracking-wider text-muted-foreground">
+                Date *
+              </label>
+              <DatePicker
+                value={cashAdjDate}
+                onChange={setCashAdjDate}
+              />
+            </div>
+
+            {/* Description */}
+            <div className="space-y-1.5">
+              <label className="text-xs font-semibold uppercase tracking-wider text-muted-foreground">
+                Description / Note (Optional)
+              </label>
+              <input
+                type="text"
+                placeholder={
+                  cashAdjType === 'add_cash'
+                    ? 'e.g. Withdrew ₹2,000 from ATM'
+                    : cashAdjType === 'remove_cash'
+                      ? 'e.g. Paid cash for groceries'
+                      : 'Starting cash in wallet'
+                }
+                className="flex h-10 w-full rounded-lg border border-input bg-background px-3 py-2 text-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                value={cashAdjDescription}
+                onChange={(e) => setCashAdjDescription(e.target.value)}
+              />
+            </div>
+
+            {/* Recent Adjustments Audit Trail */}
+            {totalCashSummary?.adjustments && totalCashSummary.adjustments.length > 0 && (
+              <div className="pt-3 border-t border-border space-y-2">
+                <span className="text-xs font-semibold uppercase tracking-wider text-muted-foreground flex items-center gap-1.5">
+                  <History className="h-3.5 w-3.5" />
+                  Recent Cash Adjustments ({totalCashSummary.adjustments.length})
+                </span>
+                <div className="space-y-1.5 max-h-36 overflow-y-auto pr-1">
+                  {totalCashSummary.adjustments.slice(-5).reverse().map((adj, i) => (
+                    <div
+                      key={adj.id || i}
+                      className="flex items-center justify-between p-2 rounded-lg bg-muted/30 border border-border/50 text-xs"
+                    >
+                      <div className="flex items-center gap-2">
+                        <Badge
+                          variant="outline"
+                          className={`text-[10px] font-medium ${adj.type === 'add_cash'
+                              ? 'bg-emerald-500/10 text-emerald-400 border-emerald-500/30'
+                              : adj.type === 'remove_cash'
+                                ? 'bg-amber-500/10 text-amber-400 border-amber-500/30'
+                                : 'bg-primary/10 text-primary border-primary/30'
+                            }`}
+                        >
+                          {adj.type === 'add_cash' ? '+ Added' : adj.type === 'remove_cash' ? '- Withdrawn' : 'Opening'}
+                        </Badge>
+                        <span className="text-muted-foreground text-[11px] truncate max-w-[140px]">
+                          {adj.description || (adj.type === 'set_balance' ? 'Opening balance' : 'Manual adjustment')}
+                        </span>
+                      </div>
+                      <div className="text-right">
+                        <span className="font-mono font-semibold text-foreground">
+                          {formatCurrency(adj.amount, user?.currency || 'INR')}
+                        </span>
+                        <span className="text-[10px] text-muted-foreground block">
+                          {new Date(adj.date).toLocaleDateString('en-IN', { day: 'numeric', month: 'short' })}
+                        </span>
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              </div>
+            )}
+
+            <DialogFooter className="pt-4 border-t border-border">
+              <Button type="button" variant="outline" onClick={() => setShowCashModal(false)}>
+                Cancel
+              </Button>
+              <Button
+                type="submit"
+                isLoading={submitting}
+                disabled={
+                  submitting ||
+                  (cashAdjType === 'remove_cash' &&
+                    parseFloat(cashAdjAmount) >
+                    (totalCashSummary?.personalCashInHand ?? totalCashSummary?.cashInHand ?? 0))
+                }
+              >
+                Confirm Adjustment
+              </Button>
+            </DialogFooter>
+          </form>
+        </DialogContent>
+      </Dialog>
     </div>
   );
 }

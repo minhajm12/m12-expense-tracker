@@ -1,6 +1,7 @@
 import { Request, Response, NextFunction } from 'express';
 import { ZodError } from 'zod';
 import mongoose from 'mongoose';
+import multer from 'multer';
 import { sendError, AppError } from '../utils/api-response';
 import { env } from '../config/env';
 
@@ -22,7 +23,21 @@ export const errorHandler = (
     return;
   }
 
-  // 2. Custom Application Operational Errors
+  // 2. Multer File Upload Errors
+  if (err instanceof multer.MulterError) {
+    if (err.code === 'LIMIT_FILE_SIZE') {
+      sendError(res, 'Profile image must be 3 MB or smaller.', 400, 'FILE_TOO_LARGE');
+      return;
+    }
+    if (err.code === 'LIMIT_UNEXPECTED_FILE' || err.code === 'LIMIT_FILE_COUNT') {
+      sendError(res, 'Only a single profile image file is allowed.', 400, 'INVALID_UPLOAD');
+      return;
+    }
+    sendError(res, err.message || 'File upload failed', 400, 'UPLOAD_ERROR');
+    return;
+  }
+
+  // 3. Custom Application Operational Errors
   if (err instanceof AppError) {
     sendError(res, err.message, err.statusCode, err.code, err.details);
     return;

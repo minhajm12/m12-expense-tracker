@@ -42,6 +42,7 @@ import {
   recalculateCreditCardOutstanding,
   calculateCashInHand,
 } from '../services/financial';
+import { deleteProfileImageFromGridFS } from '../services/profile-image';
 
 export const getModulePreferences = async (req: Request, res: Response): Promise<void> => {
   const userId = req.user!._id;
@@ -344,6 +345,11 @@ export const deleteAccountPermanently = async (req: Request, res: Response): Pro
     AuditLog.deleteMany({ userId }),
     PassThroughMoney.deleteMany({ userId }),
   ]);
+
+  // Clean up stored profile image from GridFS if any
+  if (user.profileImageId) {
+    await deleteProfileImageFromGridFS(user.profileImageId);
+  }
 
   // Permanently delete user record
   await User.deleteOne({ _id: userId });

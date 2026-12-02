@@ -29,6 +29,22 @@ import {
   syncCardStatements,
 } from '../services/credit-card-cycle';
 
+function formatEnrichedCard(card: any, breakdown: Awaited<ReturnType<typeof computeCardOutstandingBreakdown>>) {
+  return {
+    ...card.toJSON(),
+    previousCycleOutstanding: breakdown.previousCycleOutstanding,
+    ongoingCycleOutstanding: breakdown.ongoingCycleOutstanding,
+    latestStatementAmount: breakdown.latestStatement?.statementBalance,
+    latestStatementDueDate: breakdown.latestStatement?.dueDate,
+    latestStatementRemaining: breakdown.latestStatement?.remainingBalance,
+    latestStatementStatus: breakdown.latestStatement?.status,
+    previousClosingDate: breakdown.dates.lastClosingDate?.toISOString(),
+    previousPaymentDueDate: breakdown.dates.lastDueDate?.toISOString(),
+    nextClosingDate: breakdown.dates.nextClosingDate?.toISOString(),
+    nextPaymentDueDate: breakdown.dates.nextDueDate?.toISOString(),
+  };
+}
+
 export const listCreditCards = async (req: Request, res: Response): Promise<void> => {
   const userId = req.user!._id;
   const includeArchived = req.query.includeArchived === 'true';
@@ -43,17 +59,7 @@ export const listCreditCards = async (req: Request, res: Response): Promise<void
   const enriched = await Promise.all(
     cards.map(async (c) => {
       const breakdown = await computeCardOutstandingBreakdown(c, userId);
-      return {
-        ...c.toJSON(),
-        previousCycleOutstanding: breakdown.previousCycleOutstanding,
-        ongoingCycleOutstanding: breakdown.ongoingCycleOutstanding,
-        latestStatementAmount: breakdown.latestStatement?.statementBalance,
-        latestStatementDueDate: breakdown.latestStatement?.dueDate,
-        latestStatementRemaining: breakdown.latestStatement?.remainingBalance,
-        latestStatementStatus: breakdown.latestStatement?.status,
-        nextClosingDate: breakdown.dates.nextClosingDate?.toISOString(),
-        nextPaymentDueDate: breakdown.dates.nextDueDate?.toISOString(),
-      };
+      return formatEnrichedCard(c, breakdown);
     })
   );
 
@@ -71,19 +77,7 @@ export const getCreditCardById = async (req: Request, res: Response): Promise<vo
   }
 
   const breakdown = await computeCardOutstandingBreakdown(card, userId);
-  const data = {
-    ...card.toJSON(),
-    previousCycleOutstanding: breakdown.previousCycleOutstanding,
-    ongoingCycleOutstanding: breakdown.ongoingCycleOutstanding,
-    latestStatementAmount: breakdown.latestStatement?.statementBalance,
-    latestStatementDueDate: breakdown.latestStatement?.dueDate,
-    latestStatementRemaining: breakdown.latestStatement?.remainingBalance,
-    latestStatementStatus: breakdown.latestStatement?.status,
-    nextClosingDate: breakdown.dates.nextClosingDate?.toISOString(),
-    nextPaymentDueDate: breakdown.dates.nextDueDate?.toISOString(),
-  };
-
-  sendSuccess(res, data);
+  sendSuccess(res, formatEnrichedCard(card, breakdown));
 };
 
 export const getCreditCardDetails = async (req: Request, res: Response): Promise<void> => {

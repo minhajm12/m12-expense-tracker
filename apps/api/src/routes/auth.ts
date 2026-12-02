@@ -13,11 +13,18 @@ import {
   verifyEmailOtp,
   resendEmailOtp,
   finishOnboarding,
+  requestEmailChange,
+  verifyEmailChange,
+  cancelEmailChange,
+  uploadProfileImage,
+  getProfileImage,
+  deleteProfileImage,
 } from '../controllers/auth';
 import { authenticate } from '../middleware/auth';
 import { asyncHandler } from '../middleware/async-handler';
 import { authRateLimiter } from '../middleware/rate-limiter';
 import { deleteAccountPermanently } from '../controllers/settings';
+import { profileImageUploadMiddleware } from '../services/profile-image';
 
 export const authRouter = Router();
 
@@ -35,6 +42,12 @@ authRouter.post('/reset-password', authRateLimiter, asyncHandler(resetPassword))
 authRouter.post('/logout', authenticate, asyncHandler(logout));
 authRouter.get('/me', authenticate, asyncHandler(getMe));
 authRouter.patch('/me', authenticate, asyncHandler(updateProfile));
+authRouter.post('/me/request-email-change', authenticate, authRateLimiter, asyncHandler(requestEmailChange));
+authRouter.post('/me/verify-email-change', authenticate, authRateLimiter, asyncHandler(verifyEmailChange));
+authRouter.delete('/me/pending-email', authenticate, asyncHandler(cancelEmailChange));
+authRouter.get('/profile-image', authenticate, asyncHandler(getProfileImage));
+authRouter.post('/profile-image', authenticate, profileImageUploadMiddleware, asyncHandler(uploadProfileImage));
+authRouter.delete('/profile-image', authenticate, asyncHandler(deleteProfileImage));
 authRouter.post('/change-password', authenticate, asyncHandler(changePassword));
 authRouter.post('/deactivate', authenticate, asyncHandler(deactivateAccount));
 authRouter.delete('/delete-account', authenticate, asyncHandler(deleteAccountPermanently));

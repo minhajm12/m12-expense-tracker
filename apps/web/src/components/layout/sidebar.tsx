@@ -32,15 +32,17 @@ import {
 } from 'lucide-react';
 import { cn } from '@/lib/utils';
 import { Logo } from '@/components/ui/logo';
+import { UserAvatar } from '@/components/ui/user-avatar';
 import { useAuth } from '@/lib/auth-context';
 import { useLogoutConfirmation } from './logout-dialog';
 
 interface SidebarProps {
   className?: string;
   onNavigate?: () => void;
+  collapsed?: boolean;
 }
 
-export function Sidebar({ className, onNavigate }: SidebarProps) {
+export function Sidebar({ className, onNavigate, collapsed = false }: SidebarProps) {
   const pathname = usePathname();
   const router = useRouter();
   const { user, isAdmin } = useAuth();
@@ -123,7 +125,8 @@ export function Sidebar({ className, onNavigate }: SidebarProps) {
     <>
       <aside
         className={cn(
-          'flex h-screen w-64 flex-col border-r border-border bg-card/60 backdrop-blur-md px-4 py-6',
+          'flex h-full min-h-0 max-h-[100dvh] lg:h-screen w-64 flex-col border-r border-border bg-card/60 backdrop-blur-md px-4 py-6',
+          collapsed && 'w-20 px-2 items-center',
           className
         )}
       >
@@ -467,14 +470,36 @@ export function Sidebar({ className, onNavigate }: SidebarProps) {
           </button>
         </nav>
 
-        {/* Footer Info */}
-        <div className="mt-auto border-t border-border pt-4 px-2">
-          <div className="rounded-lg bg-muted/40 p-3">
-            <p className="text-xs font-semibold text-foreground">M12 Expense Tracker</p>
-            <p className="text-[11px] text-muted-foreground mt-0.5">
-              Personal Finance System
-            </p>
-          </div>
+        {/* User Profile Bottom Section */}
+        <div className="mt-auto shrink-0 border-t border-border pt-3 px-1">
+          {user && (
+            <Link
+              href="/profile"
+              prefetch={true}
+              onClick={onNavigate}
+              title={user.fullName}
+              aria-label={`Open profile for ${user.fullName}`}
+              className={cn(
+                'group flex items-center gap-3 rounded-xl p-2.5 transition-all duration-150 border',
+                pathname === '/profile' || pathname.startsWith('/profile/')
+                  ? 'bg-purple-500/15 border-purple-500/40 text-foreground shadow-xs'
+                  : 'bg-muted/40 border-transparent hover:bg-muted hover:border-border/80',
+                collapsed && 'justify-center px-2'
+              )}
+            >
+              <UserAvatar user={user} size="md" />
+              {!collapsed && (
+                <div className="min-w-0 flex-1">
+                  <p className="text-xs font-semibold text-foreground truncate group-hover:text-purple-400 transition-colors">
+                    {user.fullName}
+                  </p>
+                  <p className="text-[11px] text-muted-foreground truncate mt-0.5">
+                    {user.email}
+                  </p>
+                </div>
+              )}
+            </Link>
+          )}
         </div>
       </aside>
     </>

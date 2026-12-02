@@ -29,10 +29,19 @@ export interface IUser extends Document {
   email: string;
   password?: string;
   fullName: string;
+  phoneNumber?: string;
   role: UserRole;
   currency: string;
   isActive: boolean;
   tokenVersion: number;
+  profileImageId?: mongoose.Types.ObjectId | null;
+  profileImageMimeType?: string | null;
+  profileImageUpdatedAt?: Date | null;
+  pendingEmail?: string | null;
+  pendingEmailOtpHash?: string | null;
+  pendingEmailOtpExpires?: Date | null;
+  pendingEmailAttempts?: number;
+  pendingEmailLastSentAt?: Date | null;
   passwordResetToken?: string;
   passwordResetExpires?: Date;
   passwordResetOtpHash?: string;
@@ -149,6 +158,12 @@ const UserSchema = new Schema<IUser>(
       trim: true,
       maxlength: [100, 'Full name cannot exceed 100 characters'],
     },
+    phoneNumber: {
+      type: String,
+      trim: true,
+      maxlength: [25, 'Phone number cannot exceed 25 characters'],
+      default: undefined,
+    },
     role: {
       type: String,
       enum: Object.values(UserRole),
@@ -170,6 +185,42 @@ const UserSchema = new Schema<IUser>(
     tokenVersion: {
       type: Number,
       default: 0,
+    },
+    profileImageId: {
+      type: Schema.Types.ObjectId,
+      default: null,
+    },
+    profileImageMimeType: {
+      type: String,
+      default: null,
+      select: false,
+    },
+    profileImageUpdatedAt: {
+      type: Date,
+      default: null,
+    },
+    pendingEmail: {
+      type: String,
+      lowercase: true,
+      trim: true,
+      default: null,
+    },
+    pendingEmailOtpHash: {
+      type: String,
+      select: false,
+    },
+    pendingEmailOtpExpires: {
+      type: Date,
+      select: false,
+    },
+    pendingEmailAttempts: {
+      type: Number,
+      default: 0,
+      select: false,
+    },
+    pendingEmailLastSentAt: {
+      type: Date,
+      select: false,
     },
     passwordResetToken: {
       type: String,
@@ -259,7 +310,23 @@ const UserSchema = new Schema<IUser>(
         delete ret.emailVerificationOtpExpires;
         delete ret.emailVerificationAttempts;
         delete ret.emailVerificationLastSentAt;
+        delete ret.pendingEmailOtpHash;
+        delete ret.pendingEmailOtpExpires;
+        delete ret.pendingEmailAttempts;
+        delete ret.pendingEmailLastSentAt;
+        delete ret.profileImageMimeType;
         delete ret.tokenVersion;
+
+        const hasImage = Boolean(ret.profileImageId);
+        const imageTimestamp = ret.profileImageUpdatedAt
+          ? new Date(ret.profileImageUpdatedAt).getTime()
+          : null;
+        ret.hasProfileImage = hasImage;
+        ret.profileImageUrl = hasImage
+          ? `/api/v1/auth/profile-image${imageTimestamp ? `?v=${imageTimestamp}` : ''}`
+          : null;
+        delete ret.profileImageId;
+
         if (ret.isEmailVerified === undefined) ret.isEmailVerified = true;
         if (ret.isOnboardingCompleted === undefined) ret.isOnboardingCompleted = true;
         const mp = ret.modulePreferences || {};
@@ -272,6 +339,7 @@ const UserSchema = new Schema<IUser>(
           creditCards: mp.creditCards !== false,
           chitFund: mp.chitFund !== false,
           investment: mp.investment !== false,
+          groceryList: mp.groceryList !== false,
         };
         return ret;
       },

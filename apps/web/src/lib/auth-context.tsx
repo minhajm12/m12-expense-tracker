@@ -4,6 +4,7 @@ import React, { createContext, useContext, useState, useEffect, useCallback } fr
 import { UserProfile } from '@finora/shared';
 import { toast } from '@/components/ui/toast';
 import { clearApiCache, setActiveUserForCache } from './api-cache';
+import { clearAvatarBlobCache } from '@/components/ui/user-avatar';
 import {
   getAuthToken,
   setAuthToken,
@@ -48,7 +49,8 @@ interface AuthContextType {
     newPassword: string;
   }) => Promise<{ success: boolean; error?: string; message?: string }>;
   logout: () => Promise<void>;
-  refreshUser: () => Promise<void>;
+  refreshUser: (force?: boolean) => Promise<void>;
+  updateUser: (updatedUser: UserProfile) => void;
 }
 
 const AuthContext = createContext<AuthContextType | undefined>(undefined);
@@ -138,6 +140,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         if (token && typeof token === 'string') {
           setAuthToken(token);
         }
+        clearAvatarBlobCache();
         setUser(json.data?.user || json.data);
         toast.success(`Welcome back, ${json.data?.user?.fullName || 'User'}!`);
         return { success: true };
@@ -374,11 +377,16 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     } finally {
       clearAuthToken();
       clearApiCache();
+      clearAvatarBlobCache();
       setActiveUserForCache(null);
       setUser(null);
       toast.info('You have been logged out.');
     }
   };
+
+  const updateUser = useCallback((updatedUser: UserProfile) => {
+    setUser(updatedUser);
+  }, []);
 
   const value: AuthContextType = {
     user,
@@ -395,6 +403,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     resetPassword,
     logout,
     refreshUser,
+    updateUser,
   };
 
   return <AuthContext.Provider value={value}>{children}</AuthContext.Provider>;

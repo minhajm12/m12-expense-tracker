@@ -2,10 +2,20 @@
 
 import React, { useEffect, useState } from 'react';
 import Link from 'next/link';
+import { useRouter } from 'next/navigation';
 import { useTheme } from 'next-themes';
-import { Sun, Moon, Menu, Activity, LogOut, UserCircle2 } from 'lucide-react';
+import { Sun, Moon, Menu, Activity, LogOut, User as UserIcon } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Badge } from '@/components/ui/badge';
+import { UserAvatar } from '@/components/ui/user-avatar';
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuLabel,
+  DropdownMenuSeparator,
+  DropdownMenuTrigger,
+} from '@/components/ui/dropdown-menu';
 import { useAuth } from '@/lib/auth-context';
 import { useLogoutConfirmation } from './logout-dialog';
 
@@ -14,6 +24,7 @@ interface HeaderProps {
 }
 
 export function Header({ onMobileMenuToggle }: HeaderProps) {
+  const router = useRouter();
   const { theme, setTheme } = useTheme();
   const { user, isAuthenticated } = useAuth();
   const { openLogoutConfirm } = useLogoutConfirmation();
@@ -42,36 +53,27 @@ export function Header({ onMobileMenuToggle }: HeaderProps) {
     return () => clearInterval(interval);
   }, []);
 
-  const getInitials = (name: string) => {
-    return name
-      .split(' ')
-      .map((n) => n[0])
-      .slice(0, 2)
-      .join('')
-      .toUpperCase();
-  };
-
   return (
     <header className="sticky top-0 z-30 flex h-16 w-full items-center justify-between border-b border-border bg-background/80 px-4 md:px-8 backdrop-blur-md">
-      <div className="flex items-center gap-3">
+      <div className="flex items-center gap-3 min-w-0">
         <Button
           variant="ghost"
           size="icon"
-          className="lg:hidden"
+          className="lg:hidden shrink-0"
           onClick={onMobileMenuToggle}
           aria-label="Toggle navigation"
         >
           <Menu className="h-5 w-5" />
         </Button>
 
-        <div className="flex items-center gap-2">
-          <span className="font-bold text-sm tracking-tight text-foreground">M12 Expense Tracker</span>
+        <div className="flex items-center gap-2 min-w-0">
+          <span className="font-bold text-sm tracking-tight text-foreground truncate">M12 Expense Tracker</span>
           <span className="text-muted-foreground/60 text-xs hidden sm:inline">/</span>
-          <span className="text-xs text-muted-foreground hidden sm:inline">Personal Finance Operating System</span>
+          <span className="text-xs text-muted-foreground hidden sm:inline truncate">Personal Finance Operating System</span>
         </div>
       </div>
 
-      <div className="flex items-center gap-3">
+      <div className="flex items-center gap-2.5 sm:gap-3 shrink-0">
         {/* Live API Health Pill */}
         <div className="hidden sm:flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-muted/60 text-xs font-medium">
           <Activity
@@ -103,34 +105,58 @@ export function Header({ onMobileMenuToggle }: HeaderProps) {
 
         {/* User / Auth State */}
         {isAuthenticated && user ? (
-          <div className="flex items-center gap-3 pl-2 border-l border-border">
-            <div className="flex items-center gap-2">
-              <div className="flex h-8 w-8 items-center justify-center rounded-full bg-primary/10 text-primary font-bold text-xs border border-primary/20">
-                {getInitials(user.fullName)}
-              </div>
-              <div className="hidden lg:block text-left text-xs">
-                <div className="flex items-center gap-1.5">
-                  <p className="font-medium text-foreground leading-none">{user.fullName}</p>
-                  {user.role === 'admin' && (
-                    <Badge variant="warning" className="text-[9px] px-1 py-0 uppercase">
-                      Admin
-                    </Badge>
-                  )}
-                </div>
-                <p className="text-[10px] text-muted-foreground mt-0.5">{user.email}</p>
-              </div>
-            </div>
+          <div className="pl-2 border-l border-border">
+            <DropdownMenu>
+              <DropdownMenuTrigger asChild>
+                <button
+                  type="button"
+                  title={user.fullName}
+                  aria-label={`Open account menu for ${user.fullName}`}
+                  className="rounded-full p-0.5 transition-all hover:ring-2 hover:ring-purple-500/40 focus:outline-none focus:ring-2 focus:ring-purple-500/50"
+                >
+                  <UserAvatar user={user} size="sm" className="h-9 w-9" />
+                </button>
+              </DropdownMenuTrigger>
 
-            <Button
-              variant="ghost"
-              size="icon"
-              onClick={openLogoutConfirm}
-              title="Log out"
-              aria-label="Log out"
-              className="text-muted-foreground hover:text-destructive transition-colors"
-            >
-              <LogOut className="h-4 w-4" />
-            </Button>
+              <DropdownMenuContent align="end" className="w-64">
+                <DropdownMenuLabel className="font-normal">
+                  <div className="flex items-center gap-3">
+                    <UserAvatar user={user} size="md" />
+                    <div className="min-w-0 flex-1 space-y-0.5">
+                      <div className="flex items-center gap-1.5">
+                        <p className="text-xs font-semibold text-foreground truncate">{user.fullName}</p>
+                        {user.role === 'admin' && (
+                          <Badge variant="warning" className="text-[9px] px-1 py-0 uppercase shrink-0">
+                            Admin
+                          </Badge>
+                        )}
+                      </div>
+                      <p className="text-[11px] text-muted-foreground truncate">{user.email}</p>
+                    </div>
+                  </div>
+                </DropdownMenuLabel>
+
+                <DropdownMenuSeparator />
+
+                <DropdownMenuItem
+                  onSelect={() => router.push('/profile')}
+                  className="gap-2.5 py-2"
+                >
+                  <UserIcon className="h-4 w-4 text-purple-400" />
+                  <span>My Profile</span>
+                </DropdownMenuItem>
+
+                <DropdownMenuSeparator />
+
+                <DropdownMenuItem
+                  onSelect={() => openLogoutConfirm()}
+                  className="gap-2.5 py-2 text-rose-500 focus:text-rose-400 focus:bg-rose-500/10"
+                >
+                  <LogOut className="h-4 w-4" />
+                  <span>Logout</span>
+                </DropdownMenuItem>
+              </DropdownMenuContent>
+            </DropdownMenu>
           </div>
         ) : (
           <div className="flex items-center gap-2 pl-2 border-l border-border">

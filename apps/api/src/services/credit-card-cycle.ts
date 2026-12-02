@@ -749,6 +749,8 @@ export async function getCreditCardFullDetails(
       latestStatementDueDate: breakdown.latestStatement?.dueDate,
       latestStatementRemaining: breakdown.latestStatement?.remainingBalance,
       latestStatementStatus: breakdown.latestStatement?.status,
+      previousClosingDate: breakdown.dates.lastClosingDate.toISOString(),
+      previousPaymentDueDate: breakdown.dates.lastDueDate.toISOString(),
       nextClosingDate: breakdown.dates.nextClosingDate.toISOString(),
       nextPaymentDueDate: breakdown.dates.nextDueDate.toISOString(),
     },

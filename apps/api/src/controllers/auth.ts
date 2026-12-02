@@ -12,8 +12,16 @@ import {
   loginSchema,
   changePasswordSchema,
   updateProfileSchema,
+  requestEmailChangeSchema,
+  verifyEmailChangeSchema,
   UserRole,
 } from '@finora/shared';
+import {
+  validateAndProcessProfileImage,
+  saveProfileImageToGridFS,
+  getProfileImageFromGridFS,
+  deleteProfileImageFromGridFS,
+} from '../services/profile-image';
 import { env } from '../config/env';
 
 export const register = async (req: Request, res: Response): Promise<void> => {
@@ -444,8 +452,15 @@ export const updateProfile = async (req: Request, res: Response): Promise<void> 
 
   const validated = updateProfileSchema.parse(req.body);
 
-  if (validated.fullName) req.user.fullName = validated.fullName;
-  if (validated.currency) req.user.currency = validated.currency;
+  if (validated.fullName !== undefined) {
+    req.user.fullName = validated.fullName.trim();
+  }
+  if (validated.phoneNumber !== undefined) {
+    req.user.phoneNumber = validated.phoneNumber ? validated.phoneNumber.trim() : undefined;
+  }
+  if (validated.currency !== undefined) {
+    req.user.currency = validated.currency;
+  }
   if (validated.preferences) {
     req.user.preferences = {
       ...req.user.preferences,
@@ -455,6 +470,238 @@ export const updateProfile = async (req: Request, res: Response): Promise<void> 
 
   await req.user.save();
   sendSuccess(res, { user: req.user.toJSON() }, 'Profile updated successfully');
+};
+
+export const requestEmailChange = async (req: Request, res: Response): Promise<void> => {
+  if (!req.user) {
+    sendError(res, 'Authentication required', 401, 'UNAUTHORIZED');
+    return;
+  }
+
+  const { newEmail } = requestEmailChangeSchema.parse(req.body);
+  const normalizedNewEmail = newEmail.toLowerCase().trim();
+
+  if (normalizedNewEmail === req.user.email.toLowerCase().trim()) {
+    sendError(res, 'New email address matches your current email address.', 400, 'SAME_EMAIL');
+    return;
+  }
+
+  const existing = await User.findOne({ email: normalizedNewEmail });
+  if (existing && (existing.isEmailVerified || (!existing.emailVerificationOtpHash && !existing.emailVerificationOtpExpires))) {
+    sendError(res, 'An account with this email address already exists.', 409, 'EMAIL_EXISTS');
+    return;
+  }
+
+  const userWithEmailState = await User.findById(req.user._id).select(
+    '+pendingEmail +pendingEmailOtpHash +pendingEmailOtpExpires +pendingEmailAttempts +pendingEmailLastSentAt'
+  );
+  if (!userWithEmailState) {
+    sendError(res, 'User not found', 404, 'USER_NOT_FOUND');
+    return;
+  }
+
+  if (userWithEmailState.pendingEmailLastSentAt) {
+    const elapsedMs = Date.now() - userWithEmailState.pendingEmailLastSentAt.getTime();
+    if (elapsedMs < 60000 && userWithEmailState.pendingEmail === normalizedNewEmail) {
+      const waitSeconds = Math.ceil((60000 - elapsedMs) / 1000);
+      sendError(
+        res,
+        `Please wait ${waitSeconds} second${waitSeconds === 1 ? '' : 's'} before requesting another code.`,
+        429,
+        'RESEND_COOLDOWN',
+        { retryAfterSeconds: waitSeconds }
+      );
+      return;
+    }
+  }
+
+  const rawOtp = crypto.randomInt(100000, 1000000).toString();
+  const otpHash = crypto.createHash('sha256').update(rawOtp).digest('hex');
+
+  const emailRes = await sendVerificationOtpEmail(normalizedNewEmail, rawOtp, userWithEmailState.fullName);
+  if (!emailRes.success) {
+    throw new AppError(emailRes.error || 'Failed to dispatch verification email', 500, emailRes.code || 'EMAIL_SEND_FAILED');
+  }
+
+  userWithEmailState.pendingEmail = normalizedNewEmail;
+  userWithEmailState.pendingEmailOtpHash = otpHash;
+  userWithEmailState.pendingEmailOtpExpires = new Date(Date.now() + 10 * 60 * 1000);
+  userWithEmailState.pendingEmailAttempts = 0;
+  userWithEmailState.pendingEmailLastSentAt = new Date();
+  await userWithEmailState.save();
+
+  sendSuccess(
+    res,
+    { user: userWithEmailState.toJSON(), pendingEmail: normalizedNewEmail },
+    `Verification OTP sent to ${normalizedNewEmail}. Please verify to complete your email change.`
+  );
+};
+
+export const verifyEmailChange = async (req: Request, res: Response): Promise<void> => {
+  if (!req.user) {
+    sendError(res, 'Authentication required', 401, 'UNAUTHORIZED');
+    return;
+  }
+
+  const { otp } = verifyEmailChangeSchema.parse(req.body);
+  const userWithEmailState = await User.findById(req.user._id).select(
+    '+pendingEmail +pendingEmailOtpHash +pendingEmailOtpExpires +pendingEmailAttempts'
+  );
+
+  if (!userWithEmailState || !userWithEmailState.pendingEmail || !userWithEmailState.pendingEmailOtpHash) {
+    sendError(res, 'No pending email change request found.', 400, 'NO_PENDING_EMAIL');
+    return;
+  }
+
+  if (
+    userWithEmailState.pendingEmailOtpExpires &&
+    userWithEmailState.pendingEmailOtpExpires.getTime() < Date.now()
+  ) {
+    sendError(res, 'Verification code has expired. Please request a new code.', 400, 'OTP_EXPIRED');
+    return;
+  }
+
+  if (userWithEmailState.pendingEmailAttempts && userWithEmailState.pendingEmailAttempts >= 5) {
+    sendError(res, 'Too many incorrect attempts. Please request a new verification code.', 400, 'TOO_MANY_ATTEMPTS');
+    return;
+  }
+
+  const candidateHash = crypto.createHash('sha256').update(otp.trim()).digest('hex');
+  if (candidateHash !== userWithEmailState.pendingEmailOtpHash) {
+    userWithEmailState.pendingEmailAttempts = (userWithEmailState.pendingEmailAttempts || 0) + 1;
+    await userWithEmailState.save();
+    sendError(res, 'Invalid verification code. Please check and try again.', 400, 'INVALID_OTP');
+    return;
+  }
+
+  const newEmail = userWithEmailState.pendingEmail;
+  const conflict = await User.findOne({ email: newEmail, _id: { $ne: userWithEmailState._id } });
+  if (conflict) {
+    sendError(res, 'This email address is already registered to another account.', 409, 'EMAIL_EXISTS');
+    return;
+  }
+
+  userWithEmailState.email = newEmail;
+  userWithEmailState.isEmailVerified = true;
+  userWithEmailState.pendingEmail = null;
+  userWithEmailState.pendingEmailOtpHash = undefined;
+  userWithEmailState.pendingEmailOtpExpires = undefined;
+  userWithEmailState.pendingEmailAttempts = 0;
+  await userWithEmailState.save();
+
+  sendSuccess(res, { user: userWithEmailState.toJSON() }, 'Email address updated and verified successfully.');
+};
+
+export const cancelEmailChange = async (req: Request, res: Response): Promise<void> => {
+  if (!req.user) {
+    sendError(res, 'Authentication required', 401, 'UNAUTHORIZED');
+    return;
+  }
+
+  const userWithEmailState = await User.findById(req.user._id).select(
+    '+pendingEmail +pendingEmailOtpHash +pendingEmailOtpExpires +pendingEmailAttempts'
+  );
+  if (userWithEmailState) {
+    userWithEmailState.pendingEmail = null;
+    userWithEmailState.pendingEmailOtpHash = undefined;
+    userWithEmailState.pendingEmailOtpExpires = undefined;
+    userWithEmailState.pendingEmailAttempts = 0;
+    await userWithEmailState.save();
+    sendSuccess(res, { user: userWithEmailState.toJSON() }, 'Pending email change cancelled.');
+    return;
+  }
+  sendSuccess(res, { user: req.user.toJSON() }, 'Pending email change cancelled.');
+};
+
+export const uploadProfileImage = async (req: Request, res: Response): Promise<void> => {
+  if (!req.user) {
+    sendError(res, 'Authentication required', 401, 'UNAUTHORIZED');
+    return;
+  }
+
+  if (!req.file || !req.file.buffer) {
+    sendError(res, 'Please select a valid profile image file to upload.', 400, 'MISSING_FILE');
+    return;
+  }
+
+  const { data: processedBuffer, contentType } = await validateAndProcessProfileImage(req.file.buffer);
+  const oldImageId = req.user.profileImageId;
+
+  const newImageId = await saveProfileImageToGridFS(
+    req.user._id.toString(),
+    processedBuffer,
+    contentType
+  );
+
+  try {
+    req.user.profileImageId = newImageId;
+    req.user.profileImageMimeType = contentType;
+    req.user.profileImageUpdatedAt = new Date();
+    await req.user.save();
+  } catch (err) {
+    // Rollback uploaded file if saving user fails
+    await deleteProfileImageFromGridFS(newImageId);
+    throw err;
+  }
+
+  // Safely clean up replaced profile image from GridFS so no orphaned binary remains
+  if (oldImageId && oldImageId.toString() !== newImageId.toString()) {
+    await deleteProfileImageFromGridFS(oldImageId);
+  }
+
+  sendSuccess(res, { user: req.user.toJSON() }, 'Profile photo updated successfully.');
+};
+
+export const getProfileImage = async (req: Request, res: Response): Promise<void> => {
+  if (!req.user) {
+    sendError(res, 'Authentication required', 401, 'UNAUTHORIZED');
+    return;
+  }
+
+  if (!req.user.profileImageId) {
+    sendError(res, 'No profile image uploaded for this user.', 404, 'IMAGE_NOT_FOUND');
+    return;
+  }
+
+  const fileData = await getProfileImageFromGridFS(req.user.profileImageId);
+  if (!fileData) {
+    sendError(res, 'Profile image file not found.', 404, 'IMAGE_NOT_FOUND');
+    return;
+  }
+
+  res.setHeader('Content-Type', fileData.contentType);
+  res.setHeader('Content-Length', String(fileData.length));
+  res.setHeader('Cache-Control', 'private, max-age=3600');
+  res.setHeader('Cross-Origin-Resource-Policy', 'cross-origin');
+
+  fileData.stream.on('error', () => {
+    if (!res.headersSent) {
+      sendError(res, 'Error streaming profile image', 500, 'IMAGE_STREAM_ERROR');
+    } else {
+      res.end();
+    }
+  });
+
+  fileData.stream.pipe(res);
+};
+
+export const deleteProfileImage = async (req: Request, res: Response): Promise<void> => {
+  if (!req.user) {
+    sendError(res, 'Authentication required', 401, 'UNAUTHORIZED');
+    return;
+  }
+
+  const oldImageId = req.user.profileImageId;
+  req.user.profileImageId = null;
+  req.user.profileImageMimeType = null;
+  req.user.profileImageUpdatedAt = null;
+  await req.user.save();
+
+  if (oldImageId) {
+    await deleteProfileImageFromGridFS(oldImageId);
+  }
+
+  sendSuccess(res, { user: req.user.toJSON() }, 'Profile photo removed.');
 };
 
 export const changePassword = async (req: Request, res: Response): Promise<void> => {

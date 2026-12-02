@@ -76,11 +76,16 @@ export interface UserProfile {
   id: string;
   email: string;
   fullName: string;
+  phoneNumber?: string;
   role: UserRole;
   currency: string;
   isActive: boolean;
   isEmailVerified?: boolean;
   isOnboardingCompleted?: boolean;
+  hasProfileImage?: boolean;
+  profileImageUrl?: string | null;
+  profileImageUpdatedAt?: string | null;
+  pendingEmail?: string | null;
   createdAt: string;
   updatedAt: string;
   preferences?: {
@@ -139,6 +144,8 @@ export interface CreditCard {
   latestStatementDueDate?: string;
   latestStatementRemaining?: number;
   latestStatementStatus?: StatementStatus;
+  previousClosingDate?: string;
+  previousPaymentDueDate?: string;
   nextClosingDate?: string;
   nextPaymentDueDate?: string;
   createdAt: string;

@@ -546,21 +546,33 @@ export default function CreditCardDetailPage() {
           </CardHeader>
           <CardContent className="space-y-1.5 text-xs text-muted-foreground">
             <div className="flex justify-between items-center pt-1 border-t border-border/60">
-              <span>Next Statement:</span>
-              <span className="font-medium text-foreground">
-                {card.nextClosingDate ? new Date(card.nextClosingDate).toLocaleDateString('en-IN', { day: 'numeric', month: 'short' }) : `${card.billingCycleClosingDay}th`}
+              <span>Prev Closing / Due:</span>
+              <span className="font-mono font-medium text-foreground">
+                {card.previousClosingDate
+                  ? `${new Date(card.previousClosingDate).toLocaleDateString('en-IN', { day: 'numeric', month: 'short' })} → ${
+                      card.previousPaymentDueDate
+                        ? new Date(card.previousPaymentDueDate).toLocaleDateString('en-IN', { day: 'numeric', month: 'short' })
+                        : '—'
+                    }`
+                  : '—'}
+              </span>
+            </div>
+            <div className="flex justify-between items-center">
+              <span>Current Closing / Due:</span>
+              <span className="font-mono font-medium text-foreground">
+                {card.nextClosingDate
+                  ? `${new Date(card.nextClosingDate).toLocaleDateString('en-IN', { day: 'numeric', month: 'short' })} → ${
+                      card.nextPaymentDueDate
+                        ? new Date(card.nextPaymentDueDate).toLocaleDateString('en-IN', { day: 'numeric', month: 'short' })
+                        : '—'
+                    }`
+                  : `${card.billingCycleClosingDay}th`}
               </span>
             </div>
             <div className="flex justify-between items-center">
               <span>Grace Period:</span>
               <span className="font-medium text-foreground">
                 {card.gracePeriodDays ?? 15} Days
-              </span>
-            </div>
-            <div className="flex justify-between items-center">
-              <span>Next Payment Due:</span>
-              <span className="font-medium text-foreground">
-                {card.nextPaymentDueDate ? new Date(card.nextPaymentDueDate).toLocaleDateString('en-IN', { day: 'numeric', month: 'short' }) : `${card.gracePeriodDays ?? 15} days after closing`}
               </span>
             </div>
           </CardContent>
@@ -617,11 +629,105 @@ export default function CreditCardDetailPage() {
         </Card>
       </div>
 
+      {/* Billing Information Section: Side-by-Side Previous & Current Billing Cycles */}
+      <Card className="border-border bg-card overflow-hidden">
+        <CardHeader className="pb-3 border-b border-border/60 flex flex-col xsm:flex-row xsm:items-center justify-between gap-2">
+          <div className="flex items-center gap-2">
+            <Calendar className="h-4 w-4 text-purple-400" />
+            <CardTitle className="text-sm font-bold uppercase tracking-wider text-foreground">
+              Billing Information
+            </CardTitle>
+          </div>
+          <Badge variant="outline" className="text-[11px] font-mono w-fit border-purple-500/30 text-purple-400">
+            Closing Day: {card.billingCycleClosingDay}th &bull; Grace Period: {card.gracePeriodDays ?? 15} Days
+          </Badge>
+        </CardHeader>
+        <CardContent className="p-4">
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+            {/* Previous Cycle Card */}
+            <div className="rounded-xl border border-border bg-muted/30 p-3.5 space-y-2.5">
+              <div className="flex items-center justify-between">
+                <span className="text-xs font-bold uppercase tracking-wider text-muted-foreground">
+                  Previous Cycle
+                </span>
+                <Badge variant="secondary" className="text-[10px] font-mono">
+                  Closed
+                </Badge>
+              </div>
+              <div className="space-y-1.5 text-xs">
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-muted-foreground">Statement Closing Date</span>
+                  <span className="font-mono font-semibold text-foreground">
+                    {card.previousClosingDate
+                      ? new Date(card.previousClosingDate).toLocaleDateString('en-IN', {
+                          day: 'numeric',
+                          month: 'short',
+                          year: 'numeric',
+                        })
+                      : '—'}
+                  </span>
+                </div>
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-muted-foreground">Payment Due Date</span>
+                  <span className="font-mono font-semibold text-amber-500">
+                    {card.previousPaymentDueDate
+                      ? new Date(card.previousPaymentDueDate).toLocaleDateString('en-IN', {
+                          day: 'numeric',
+                          month: 'short',
+                          year: 'numeric',
+                        })
+                      : '—'}
+                  </span>
+                </div>
+              </div>
+            </div>
+
+            {/* Current Cycle Card */}
+            <div className="rounded-xl border border-purple-500/30 bg-purple-500/[0.04] p-3.5 space-y-2.5">
+              <div className="flex items-center justify-between">
+                <span className="text-xs font-bold uppercase tracking-wider text-purple-400">
+                  Current Cycle
+                </span>
+                <Badge className="bg-purple-600/20 text-purple-400 border border-purple-500/30 text-[10px] font-mono">
+                  Ongoing
+                </Badge>
+              </div>
+              <div className="space-y-1.5 text-xs">
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-muted-foreground">Statement Closing Date</span>
+                  <span className="font-mono font-semibold text-foreground">
+                    {card.nextClosingDate
+                      ? new Date(card.nextClosingDate).toLocaleDateString('en-IN', {
+                          day: 'numeric',
+                          month: 'short',
+                          year: 'numeric',
+                        })
+                      : '—'}
+                  </span>
+                </div>
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-muted-foreground">Payment Due Date</span>
+                  <span className="font-mono font-semibold text-emerald-500">
+                    {card.nextPaymentDueDate
+                      ? new Date(card.nextPaymentDueDate).toLocaleDateString('en-IN', {
+                          day: 'numeric',
+                          month: 'short',
+                          year: 'numeric',
+                        })
+                      : '—'}
+                  </span>
+                </div>
+              </div>
+            </div>
+          </div>
+        </CardContent>
+      </Card>
+
       {/* Tabs / Filter Nav */}
-      <div className="flex items-center gap-2 border-b border-border pb-3">
+      <div className="flex items-center gap-2 border-b border-border pb-3 overflow-x-auto">
         <button
           onClick={() => setActiveTab('cycles')}
-          className={`flex items-center gap-2 px-3.5 py-1.5 rounded-lg text-xs font-bold transition-all ${
+          className={`flex items-center gap-2 px-3.5 py-1.5 rounded-lg text-xs font-bold transition-all shrink-0 ${
             activeTab === 'cycles'
               ? 'bg-primary text-primary-foreground shadow-sm'
               : 'text-muted-foreground hover:text-foreground hover:bg-muted/60'
@@ -632,7 +738,7 @@ export default function CreditCardDetailPage() {
         </button>
         <button
           onClick={() => setActiveTab('statements')}
-          className={`flex items-center gap-2 px-3.5 py-1.5 rounded-lg text-xs font-bold transition-all ${
+          className={`flex items-center gap-2 px-3.5 py-1.5 rounded-lg text-xs font-bold transition-all shrink-0 ${
             activeTab === 'statements'
               ? 'bg-primary text-primary-foreground shadow-sm'
               : 'text-muted-foreground hover:text-foreground hover:bg-muted/60'
