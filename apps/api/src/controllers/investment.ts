@@ -13,6 +13,7 @@ import {
   toCents,
   fromCents,
   safeAdd,
+  parseDateInput,
 } from '@finora/shared';
 import {
   initializeInvestmentSchedule,
@@ -397,8 +398,8 @@ export const createInvestment = async (
     const isChit = category.trim().toUpperCase() === 'CHIT' || investmentType === InvestmentType.CHIT;
 
     let computedDuration = durationMonths ? parseInt(durationMonths, 10) : undefined;
-    const effectiveStartDate = startDate ? new Date(startDate) : new Date();
-    let effectiveEndDate = endDate ? new Date(endDate) : undefined;
+    const effectiveStartDate = startDate ? parseDateInput(startDate) : new Date();
+    let effectiveEndDate = endDate ? parseDateInput(endDate) : undefined;
 
     if (isChit) {
       if (!computedDuration && effectiveEndDate) {

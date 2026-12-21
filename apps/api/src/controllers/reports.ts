@@ -11,7 +11,8 @@ import {
   getAvailableExpenseCategories,
   updateConfiguredExpenseCategories,
 } from '../services/reports';
-import { TransactionStatus, TransactionType, getStartOfDay, getEndOfDay } from '@finora/shared';
+import { getTrendAnalytics } from '../services/analytics-trends';
+import { AnalyticsTimeMode, TransactionStatus, TransactionType, getStartOfDay, getEndOfDay } from '@finora/shared';
 import { getCycleKey } from './recurring';
 
 export const getReports = async (
@@ -178,6 +179,71 @@ export const updateExpenseCategories = async (
     const categories = Array.isArray(req.body.categories) ? req.body.categories : [];
     const updated = await updateConfiguredExpenseCategories(userId, categories);
     res.status(200).json({ success: true, data: { configuredCategories: updated } });
+  } catch (err) {
+    next(err);
+  }
+};
+
+function parseTrendQuery(query: Request['query']) {
+  const rawMode = typeof query.mode === 'string' ? query.mode.toLowerCase() : 'year';
+  const mode: AnalyticsTimeMode =
+    rawMode === 'month' || rawMode === 'all' || rawMode === 'custom' ? rawMode : 'year';
+  const year = typeof query.year === 'string' && /^\d{4}$/.test(query.year) ? parseInt(query.year, 10) : undefined;
+  const compareYear =
+    typeof query.compareYear === 'string' && /^\d{4}$/.test(query.compareYear)
+      ? parseInt(query.compareYear, 10)
+      : undefined;
+  const month = typeof query.month === 'string' ? query.month : undefined;
+  const startDate = typeof query.startDate === 'string' ? query.startDate : undefined;
+  const endDate = typeof query.endDate === 'string' ? query.endDate : undefined;
+  const category = typeof query.category === 'string' ? query.category : undefined;
+  const topLimit =
+    typeof query.limit === 'string' && /^\d+$/.test(query.limit) ? parseInt(query.limit, 10) : undefined;
+
+  return { mode, year, compareYear, month, startDate, endDate, category, topLimit };
+}
+
+export const getIncomeTrends = async (
+  req: Request,
+  res: Response,
+  next: NextFunction
+): Promise<void> => {
+  try {
+    const userId = new mongoose.Types.ObjectId(req.user!._id);
+    const parsed = parseTrendQuery(req.query);
+    const data = await getTrendAnalytics({ userId, type: 'income', ...parsed });
+    res.status(200).json({ success: true, data });
+  } catch (err) {
+    next(err);
+  }
+};
+
+export const getExpenseTrends = async (
+  req: Request,
+  res: Response,
+  next: NextFunction
+): Promise<void> => {
+  try {
+    const userId = new mongoose.Types.ObjectId(req.user!._id);
+    const parsed = parseTrendQuery(req.query);
+    const data = await getTrendAnalytics({ userId, type: 'expense', ...parsed });
+    res.status(200).json({ success: true, data });
+  } catch (err) {
+    next(err);
+  }
+};
+
+export const getCategoryTrends = async (
+  req: Request,
+  res: Response,
+  next: NextFunction
+): Promise<void> => {
+  try {
+    const userId = new mongoose.Types.ObjectId(req.user!._id);
+    const type = req.query.type === 'income' ? 'income' : 'expense';
+    const parsed = parseTrendQuery(req.query);
+    const data = await getTrendAnalytics({ userId, type, ...parsed });
+    res.status(200).json({ success: true, data });
   } catch (err) {
     next(err);
   }

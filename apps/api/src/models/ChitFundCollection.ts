@@ -18,6 +18,8 @@ export interface IChitFundCollection extends Document {
   paymentMethod: string;
   reference?: string;
   notes?: string;
+  batchId?: string;
+  idempotencyKey?: string;
   status: 'completed' | 'partial' | 'pending';
   createdAt: Date;
   updatedAt: Date;
@@ -105,6 +107,15 @@ const ChitFundCollectionSchema = new Schema<IChitFundCollection>(
       trim: true,
       maxlength: [500, 'Notes cannot exceed 500 characters'],
     },
+    batchId: {
+      type: String,
+      trim: true,
+      index: true,
+    },
+    idempotencyKey: {
+      type: String,
+      trim: true,
+    },
     status: {
       type: String,
       enum: ['completed', 'partial', 'pending'],
@@ -164,6 +175,13 @@ const ChitFundCollectionSchema = new Schema<IChitFundCollection>(
 
 ChitFundCollectionSchema.index({ userId: 1, chitFundId: 1, collectionPeriod: 1 });
 ChitFundCollectionSchema.index({ userId: 1, memberId: 1, collectionPeriod: 1 });
+ChitFundCollectionSchema.index(
+  { userId: 1, batchId: 1, memberId: 1 },
+  {
+    unique: true,
+    partialFilterExpression: { batchId: { $type: 'string' } },
+  }
+);
 
 export const ChitFundCollection: Model<IChitFundCollection> =
   mongoose.models.ChitFundCollection || mongoose.model<IChitFundCollection>('ChitFundCollection', ChitFundCollectionSchema);

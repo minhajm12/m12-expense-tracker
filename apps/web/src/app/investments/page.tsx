@@ -48,6 +48,7 @@ import {
   PaymentMethod,
   DEFAULT_INVESTMENT_CATEGORIES,
   formatCurrency,
+  formatDateToInput,
 } from '@finora/shared';
 import { emitDataChange, useDataSync } from '@/lib/data-sync';
 import { DatePicker } from '@/components/ui/date-picker';
@@ -85,7 +86,7 @@ export default function InvestmentsPage() {
   const [name, setName] = useState('');
   const [category, setCategory] = useState('CHIT');
   const [initialAmount, setInitialAmount] = useState('');
-  const [startDate, setStartDate] = useState(new Date().toISOString().split('T')[0]);
+  const [startDate, setStartDate] = useState(() => formatDateToInput(new Date()));
   const [endDate, setEndDate] = useState('');
   const [durationMonths, setDurationMonths] = useState('12');
   const [monthlyContribution, setMonthlyContribution] = useState('1000');
@@ -102,7 +103,7 @@ export default function InvestmentsPage() {
   // Pay Modal State
   const [payCycleKey, setPayCycleKey] = useState('');
   const [payAmount, setPayAmount] = useState('');
-  const [payDate, setPayDate] = useState(new Date().toISOString().split('T')[0]);
+  const [payDate, setPayDate] = useState(() => formatDateToInput(new Date()));
   const [payMethod, setPayMethod] = useState<PaymentMethod>(PaymentMethod.UPI);
   const [payCashSource, setPayCashSource] = useState<'tracked_personal_cash' | 'untracked_cash'>('tracked_personal_cash');
   const [personalCashBalance, setPersonalCashBalance] = useState<number | null>(null);
@@ -112,7 +113,7 @@ export default function InvestmentsPage() {
   const [submittingPay, setSubmittingPay] = useState(false);
 
   // Won Modal State
-  const [wonDate, setWonDate] = useState(new Date().toISOString().split('T')[0]);
+  const [wonDate, setWonDate] = useState(() => formatDateToInput(new Date()));
   const [wonPayoutAmount, setWonPayoutAmount] = useState('');
   const [wonDestinationType, setWonDestinationType] = useState<'bank' | 'cash'>('bank');
   const [wonAccountId, setWonAccountId] = useState('');
@@ -281,8 +282,9 @@ export default function InvestmentsPage() {
   // Open Pay Modal
   const handleOpenPayModal = (inv: InvestmentItem, defaultCycle?: string) => {
     setSelectedInvestmentForPay(inv);
-    const cycle = defaultCycle || inv.nextDueCycle || new Date().toISOString().slice(0, 7);
+    const cycle = defaultCycle || inv.nextDueCycle || formatDateToInput(new Date()).slice(0, 7);
     setPayCycleKey(cycle);
+    setPayDate(formatDateToInput(new Date()));
     setPayAmount(String(inv.monthlyContribution || inv.initialAmount || 1000));
     setPayMethod(inv.paymentMethod || PaymentMethod.UPI);
     setPayAccountId(inv.accountId || (accounts[0]?.id || ''));
@@ -345,7 +347,7 @@ export default function InvestmentsPage() {
   // Open Won Modal
   const handleOpenWonModal = (inv: InvestmentItem) => {
     setSelectedChitForWon(inv);
-    setWonDate(new Date().toISOString().split('T')[0]);
+    setWonDate(formatDateToInput(new Date()));
     // Rough estimate for external chit payout = monthlyContribution * (duration - 1)
     const est = inv.monthlyContribution * ((inv.durationMonths || 12) - 1);
     setWonPayoutAmount(String(est > 0 ? est : 50000));

@@ -56,6 +56,7 @@ import {
   Pie,
 } from 'recharts';
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription } from '@/components/ui/dialog';
+import { FlowAnalyticsSection } from '@/components/analytics/flow-analytics-section';
 
 const EXPENSE_CHART_COLORS = [
   '#CC0000',
@@ -848,6 +849,9 @@ export default function ExpensesPage() {
         </Card>
       </div>
 
+      {/* Advanced Expense Trend Analytics (after existing graphs) */}
+      <FlowAnalyticsSection type="expense" defaultMonth={selectedMonth} />
+
       {/* Category Breakdown & Details */}
       <Card className="shadow-sm border-border bg-card min-w-0">
         <CardHeader className="pb-3 flex flex-row items-center justify-between">
@@ -880,7 +884,7 @@ export default function ExpensesPage() {
               No categories recorded for this month
             </p>
           ) : (
-            <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+            <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 2xl:grid-cols-5 gap-3">
               {data.categoryBreakdown.map((cat, idx) => {
                 const isSelected = selectedCategory === cat.category;
                 return (
@@ -1216,19 +1220,17 @@ export default function ExpensesPage() {
                     <div
                       key={cat.name}
                       onClick={() => handleToggleCategory(cat.name)}
-                      className={`flex items-center justify-between p-2.5 rounded-lg border text-xs cursor-pointer transition-colors ${
-                        isChecked
-                          ? 'border-rose-500/50 bg-rose-500/[0.04] text-foreground font-medium ring-1 ring-rose-500/20'
-                          : 'border-border bg-card hover:bg-muted/30 text-muted-foreground'
-                      }`}
+                      className={`flex items-center justify-between p-2.5 rounded-lg border text-xs cursor-pointer transition-colors ${isChecked
+                        ? 'border-rose-500/50 bg-rose-500/[0.04] text-foreground font-medium ring-1 ring-rose-500/20'
+                        : 'border-border bg-card hover:bg-muted/30 text-muted-foreground'
+                        }`}
                     >
                       <div className="flex items-center gap-2.5 min-w-0">
                         <div
-                          className={`w-4 h-4 rounded border flex items-center justify-center transition-colors shrink-0 ${
-                            isChecked
-                              ? 'bg-rose-600 border-rose-600 text-white'
-                              : 'border-muted-foreground/40 bg-background'
-                          }`}
+                          className={`w-4 h-4 rounded border flex items-center justify-center transition-colors shrink-0 ${isChecked
+                            ? 'bg-rose-600 border-rose-600 text-white'
+                            : 'border-muted-foreground/40 bg-background'
+                            }`}
                         >
                           {isChecked && <Check className="h-3 w-3" />}
                         </div>
@@ -1342,13 +1344,12 @@ export default function ExpensesPage() {
               <div className="p-2.5 rounded-lg border border-border/60 bg-card">
                 <span className="text-[10px] text-muted-foreground uppercase tracking-wider block">Difference</span>
                 <span
-                  className={`font-mono text-sm sm:text-base font-bold block mt-0.5 ${
-                    (modalCategory?.difference || 0) > 0
-                      ? 'text-rose-500'
-                      : (modalCategory?.difference || 0) < 0
+                  className={`font-mono text-sm sm:text-base font-bold block mt-0.5 ${(modalCategory?.difference || 0) > 0
+                    ? 'text-rose-500'
+                    : (modalCategory?.difference || 0) < 0
                       ? 'text-emerald-500'
                       : 'text-muted-foreground'
-                  }`}
+                    }`}
                 >
                   {(modalCategory?.difference || 0) >= 0 ? '+' : ''}
                   {formatCurrency(modalCategory?.difference || 0)}
@@ -1367,13 +1368,12 @@ export default function ExpensesPage() {
                     </Badge>
                   ) : modalCategory?.percentageChange !== null && modalCategory?.percentageChange !== undefined ? (
                     <span
-                      className={`font-mono text-sm sm:text-base font-bold flex items-center gap-1 ${
-                        modalCategory.trend === 'increase'
-                          ? 'text-rose-500'
-                          : modalCategory.trend === 'decrease'
+                      className={`font-mono text-sm sm:text-base font-bold flex items-center gap-1 ${modalCategory.trend === 'increase'
+                        ? 'text-rose-500'
+                        : modalCategory.trend === 'decrease'
                           ? 'text-emerald-500'
                           : 'text-muted-foreground'
-                      }`}
+                        }`}
                     >
                       {modalCategory.trend === 'increase' ? (
                         <TrendingUp className="h-3.5 w-3.5" />
@@ -1398,22 +1398,20 @@ export default function ExpensesPage() {
                 <button
                   type="button"
                   onClick={() => setModalMonthTab('current')}
-                  className={`flex-1 xsm:flex-none px-3 py-1.5 rounded-md font-semibold transition-all text-center ${
-                    modalMonthTab === 'current'
-                      ? 'bg-card text-foreground shadow-sm'
-                      : 'text-muted-foreground hover:text-foreground'
-                  }`}
+                  className={`flex-1 xsm:flex-none px-3 py-1.5 rounded-md font-semibold transition-all text-center ${modalMonthTab === 'current'
+                    ? 'bg-card text-foreground shadow-sm'
+                    : 'text-muted-foreground hover:text-foreground'
+                    }`}
                 >
                   {data?.monthLabel || 'Current Month'} ({modalCategory?.transactionCount || 0})
                 </button>
                 <button
                   type="button"
                   onClick={() => setModalMonthTab('previous')}
-                  className={`flex-1 xsm:flex-none px-3 py-1.5 rounded-md font-semibold transition-all text-center ${
-                    modalMonthTab === 'previous'
-                      ? 'bg-card text-foreground shadow-sm'
-                      : 'text-muted-foreground hover:text-foreground'
-                  }`}
+                  className={`flex-1 xsm:flex-none px-3 py-1.5 rounded-md font-semibold transition-all text-center ${modalMonthTab === 'previous'
+                    ? 'bg-card text-foreground shadow-sm'
+                    : 'text-muted-foreground hover:text-foreground'
+                    }`}
                 >
                   {data?.previousMonthComparison?.previousMonthLabel || 'Previous Month'} ({modalCategory?.prevTransactionCount || 0})
                 </button>

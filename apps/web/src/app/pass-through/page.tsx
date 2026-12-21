@@ -29,6 +29,8 @@ import {
 } from 'lucide-react';
 import {
   formatCurrency,
+  formatDateToInput,
+  parseDateInput,
   PassThroughRecordItem,
   PassThroughOverview,
   PassThroughStatus,
@@ -63,7 +65,7 @@ export default function PassThroughPage() {
   // Form state: Record Received
   const [receiveSender, setReceiveSender] = useState('');
   const [receiveAmount, setReceiveAmount] = useState('');
-  const [receiveDate, setReceiveDate] = useState(() => new Date().toISOString().split('T')[0]);
+  const [receiveDate, setReceiveDate] = useState(() => formatDateToInput(new Date()));
   const [receiveAccountId, setReceiveAccountId] = useState('');
   const [receiveReference, setReceiveReference] = useState('');
   const [receiveNotes, setReceiveNotes] = useState('');
@@ -72,7 +74,7 @@ export default function PassThroughPage() {
   // Form state: Record Send
   const [sendRecipient, setSendRecipient] = useState('');
   const [sendAmount, setSendAmount] = useState('');
-  const [sendDate, setSendDate] = useState(() => new Date().toISOString().split('T')[0]);
+  const [sendDate, setSendDate] = useState(() => formatDateToInput(new Date()));
   const [sendAccountId, setSendAccountId] = useState('');
   const [sendReference, setSendReference] = useState('');
   const [sendNotes, setSendNotes] = useState('');
@@ -167,7 +169,7 @@ export default function PassThroughPage() {
         body: JSON.stringify({
           senderName: receiveSender.trim(),
           receivedAmount: amt,
-          receivedDate: receiveDate,
+          receivedDate: parseDateInput(receiveDate).toISOString(),
           receivingBankAccountId: receiveAccountId,
           reference: receiveReference.trim() || undefined,
           notes: receiveNotes.trim() || undefined,
@@ -200,7 +202,7 @@ export default function PassThroughPage() {
     setSendRecipient(record.sends?.[0]?.recipientName || '');
     setSendAmount(record.outstandingAmount > 0 ? record.outstandingAmount.toString() : '');
     setSendAccountId(record.receivingBankAccountId);
-    setSendDate(new Date().toISOString().split('T')[0]);
+    setSendDate(formatDateToInput(new Date()));
     setSendReference('');
     setSendNotes('');
     setIsSendModalOpen(true);
@@ -240,7 +242,7 @@ export default function PassThroughPage() {
         body: JSON.stringify({
           recipientName: sendRecipient.trim(),
           amount: amt,
-          date: sendDate,
+          date: parseDateInput(sendDate).toISOString(),
           bankAccountId: sendAccountId,
           reference: sendReference.trim() || undefined,
           notes: sendNotes.trim() || undefined,

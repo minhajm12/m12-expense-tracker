@@ -155,7 +155,7 @@ export const updateAccount = async (req: Request, res: Response): Promise<void> 
   if (validated.openingBalance !== undefined && validated.openingBalance !== account.openingBalance) {
     account.openingBalance = validated.openingBalance;
     if (validated.openingBalanceDate) {
-      account.openingBalanceDate = new Date(validated.openingBalanceDate);
+      account.openingBalanceDate = parseDateInput(validated.openingBalanceDate);
     }
     await account.save();
     await recalculateAccountBalance(account._id, userId);

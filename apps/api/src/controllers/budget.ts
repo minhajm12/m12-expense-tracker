@@ -1,7 +1,7 @@
 import { Request, Response, NextFunction } from 'express';
 import mongoose from 'mongoose';
 import { Budget } from '../models/Budget';
-import { createBudgetSchema, updateBudgetSchema } from '@finora/shared';
+import { createBudgetSchema, updateBudgetSchema, parseDateInput } from '@finora/shared';
 import { AppError } from '../utils/api-response';
 import {
   getUserBudgetsWithProgress,
@@ -70,8 +70,8 @@ export const createBudget = async (
       category: validatedData.category,
       limitAmount: validatedData.limitAmount,
       period: validatedData.period,
-      startDate: new Date(validatedData.startDate),
-      endDate: new Date(validatedData.endDate),
+      startDate: parseDateInput(validatedData.startDate),
+      endDate: parseDateInput(validatedData.endDate),
       alertThresholdPercent: validatedData.alertThresholdPercent,
     });
 
@@ -105,8 +105,8 @@ export const updateBudget = async (
     if (validatedData.category !== undefined) updateFields.category = validatedData.category;
     if (validatedData.limitAmount !== undefined) updateFields.limitAmount = validatedData.limitAmount;
     if (validatedData.period !== undefined) updateFields.period = validatedData.period;
-    if (validatedData.startDate !== undefined) updateFields.startDate = new Date(validatedData.startDate);
-    if (validatedData.endDate !== undefined) updateFields.endDate = new Date(validatedData.endDate);
+    if (validatedData.startDate !== undefined) updateFields.startDate = parseDateInput(validatedData.startDate);
+    if (validatedData.endDate !== undefined) updateFields.endDate = parseDateInput(validatedData.endDate);
     if (validatedData.alertThresholdPercent !== undefined) {
       updateFields.alertThresholdPercent = validatedData.alertThresholdPercent;
     }

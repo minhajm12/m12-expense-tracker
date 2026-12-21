@@ -523,6 +523,7 @@ export default function TransactionsPage() {
         setShowAddModal(false);
         setTxTitle('');
         setTxAmount('');
+        setTxDate(formatDateToInput(new Date()));
         setTxMerchant('');
         setTxNotes('');
         fetchData();
@@ -1519,7 +1520,8 @@ export default function TransactionsPage() {
                     </label>
                     <DatePicker
                       value={editDate}
-                      onChange={setEditDate}
+                      onChange={(d) => setEditDate(d || formatDateToInput(new Date()))}
+                      allowClear={false}
                     />
                   </div>
                 </div>

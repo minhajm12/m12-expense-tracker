@@ -290,12 +290,13 @@ const TransactionSchema = new Schema<ITransaction>(
 TransactionSchema.index({ userId: 1, date: -1 });
 TransactionSchema.index({ userId: 1, status: 1, date: -1 });
 TransactionSchema.index({ userId: 1, type: 1, status: 1, date: -1 });
+TransactionSchema.index({ userId: 1, type: 1, status: 1, category: 1, date: -1 });
 TransactionSchema.index({ userId: 1, accountId: 1, date: -1 });
 TransactionSchema.index({ userId: 1, creditCardId: 1, date: -1 });
 TransactionSchema.index({ userId: 1, category: 1, date: -1 });
 TransactionSchema.index({ userId: 1, categoryId: 1, date: -1 });
 TransactionSchema.index({ userId: 1, type: 1, date: -1 });
-TransactionSchema.index({ userId: 1, originalExpenseId: 1 });
+TransactionSchema.index({ userId: 1, originalExpenseId: 1, status: 1 });
 TransactionSchema.index(
   { userId: 1, idempotencyKey: 1 },
   {

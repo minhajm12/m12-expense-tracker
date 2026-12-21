@@ -51,7 +51,7 @@ import {
   CheckCircle2,
   Landmark,
 } from 'lucide-react';
-import { BankAccount, AccountType, formatCurrency, ChitFundSummary, TotalCashSummary } from '@finora/shared';
+import { BankAccount, AccountType, formatCurrency, formatDateToInput, parseDateInput, ChitFundSummary, TotalCashSummary } from '@finora/shared';
 import { emitDataChange, useDataSync } from '@/lib/data-sync';
 import { authFetch, getApiUrl } from '@/lib/api-client';
 import { cachedFetch, getCachedData } from '@/lib/api-cache';
@@ -77,7 +77,7 @@ export default function AccountsPage() {
   const [cashAddBankId, setCashAddBankId] = useState('');
   const [cashAddPersonName, setCashAddPersonName] = useState('');
   const [cashAdjAmount, setCashAdjAmount] = useState('');
-  const [cashAdjDate, setCashAdjDate] = useState(() => new Date().toISOString().split('T')[0]);
+  const [cashAdjDate, setCashAdjDate] = useState(() => formatDateToInput(new Date()));
   const [cashAdjDescription, setCashAdjDescription] = useState('');
   const [submitting, setSubmitting] = useState(false);
 
@@ -170,7 +170,7 @@ export default function AccountsPage() {
       const body: any = {
         type: cashAdjType,
         amount: amountNum,
-        date: cashAdjDate,
+        date: parseDateInput(cashAdjDate).toISOString(),
         description: cashAdjDescription.trim() || undefined,
       };
 
@@ -266,7 +266,7 @@ export default function AccountsPage() {
           bankName,
           accountType,
           openingBalance: parseFloat(openingBalance) || 0,
-          openingBalanceDate: new Date().toISOString(),
+          openingBalanceDate: parseDateInput(formatDateToInput(new Date())).toISOString(),
           accountNumberMasked,
           color,
           isChitFundAccount,
@@ -496,7 +496,7 @@ export default function AccountsPage() {
                 setCashAdjType('add_cash');
                 setCashAdjAmount('');
                 setCashAdjDescription('');
-                setCashAdjDate(new Date().toISOString().split('T')[0]);
+                setCashAdjDate(formatDateToInput(new Date()));
                 setShowCashModal(true);
               }}
               className="gap-2 shrink-0"
@@ -713,7 +713,7 @@ export default function AccountsPage() {
                 setCashAdjType('add_cash');
                 setCashAdjAmount('');
                 setCashAdjDescription('');
-                setCashAdjDate(new Date().toISOString().split('T')[0]);
+                setCashAdjDate(formatDateToInput(new Date()));
                 setShowCashModal(true);
               }}
               className="gap-1.5 text-xs"
@@ -728,7 +728,7 @@ export default function AccountsPage() {
                 setCashAdjType('remove_cash');
                 setCashAdjAmount('');
                 setCashAdjDescription('');
-                setCashAdjDate(new Date().toISOString().split('T')[0]);
+                setCashAdjDate(formatDateToInput(new Date()));
                 setShowCashModal(true);
               }}
               className="gap-1.5 text-xs"
@@ -743,7 +743,7 @@ export default function AccountsPage() {
                 setCashAdjType('set_balance');
                 setCashAdjAmount((totalCashSummary?.openingCashBalance ?? 0).toString());
                 setCashAdjDescription('');
-                setCashAdjDate(new Date().toISOString().split('T')[0]);
+                setCashAdjDate(formatDateToInput(new Date()));
                 setShowCashModal(true);
               }}
               className="gap-1.5 text-xs"
@@ -1488,7 +1488,8 @@ export default function AccountsPage() {
               </label>
               <DatePicker
                 value={cashAdjDate}
-                onChange={setCashAdjDate}
+                onChange={(d) => setCashAdjDate(d || formatDateToInput(new Date()))}
+                allowClear={false}
               />
             </div>
 

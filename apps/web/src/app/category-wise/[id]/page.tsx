@@ -25,7 +25,7 @@ import {
   Receipt,
   Minus,
 } from 'lucide-react';
-import { formatCurrency, CategoryMonthlyComparison } from '@finora/shared';
+import { formatCurrency, formatDateToInput, CategoryMonthlyComparison } from '@finora/shared';
 import { useDataSync } from '@/lib/data-sync';
 
 function formatDate(dateStr: string) {
@@ -424,11 +424,11 @@ export default function CategoryDetailsPage() {
               </Button>
               <Button
                 type="button"
-                variant={selectedMonth === new Date().toISOString().slice(0, 7) ? 'secondary' : 'ghost'}
+                variant={selectedMonth === formatDateToInput(new Date()).slice(0, 7) ? 'secondary' : 'ghost'}
                 size="sm"
-                onClick={() => handleMonthChange(new Date().toISOString().slice(0, 7))}
+                onClick={() => handleMonthChange(formatDateToInput(new Date()).slice(0, 7))}
                 className={`h-7 px-2.5 text-xs font-medium rounded-md ${
-                  selectedMonth === new Date().toISOString().slice(0, 7)
+                  selectedMonth === formatDateToInput(new Date()).slice(0, 7)
                     ? 'bg-card text-foreground shadow-xs'
                     : 'text-muted-foreground hover:text-foreground'
                 }`}

@@ -46,6 +46,8 @@ import {
 } from 'lucide-react';
 import {
   formatCurrency,
+  formatDateToInput,
+  parseDateInput,
   TransactionType,
   RecurringFrequency,
   PaymentMethod,
@@ -115,7 +117,7 @@ export default function RecurringPage() {
   const [paymentChannel, setPaymentChannel] = useState<PaymentChannel>(PaymentChannel.ONLINE);
   const [selectedAccountId, setSelectedAccountId] = useState('');
   const [selectedCardId, setSelectedCardId] = useState('');
-  const [nextExecutionDate, setNextExecutionDate] = useState(tomorrow.toISOString().split('T')[0]);
+  const [nextExecutionDate, setNextExecutionDate] = useState(() => formatDateToInput(tomorrow));
   const [notes, setNotes] = useState('');
   const [isFlexibleDate, setIsFlexibleDate] = useState(false);
 
@@ -181,7 +183,7 @@ export default function RecurringPage() {
           paymentChannel,
           accountId: paymentMethod === PaymentMethod.CREDIT_CARD ? undefined : selectedAccountId || undefined,
           creditCardId: paymentMethod === PaymentMethod.CREDIT_CARD ? selectedCardId || undefined : undefined,
-          nextExecutionDate: new Date(nextExecutionDate).toISOString(),
+          nextExecutionDate: parseDateInput(nextExecutionDate).toISOString(),
           notes,
           isActive: true,
           isFlexibleDate,

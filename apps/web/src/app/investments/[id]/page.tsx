@@ -32,6 +32,7 @@ import {
   InvestmentContributionItem,
   PaymentMethod,
   formatCurrency,
+  formatDateToInput,
 } from '@finora/shared';
 import { emitDataChange } from '@/lib/data-sync';
 import { DatePicker } from '@/components/ui/date-picker';
@@ -94,7 +95,7 @@ export default function InvestmentDetailPage() {
   // Pay State
   const [selectedCycleForPay, setSelectedCycleForPay] = useState('');
   const [payAmount, setPayAmount] = useState('');
-  const [payDate, setPayDate] = useState(new Date().toISOString().split('T')[0]);
+  const [payDate, setPayDate] = useState(() => formatDateToInput(new Date()));
   const [payMethod, setPayMethod] = useState<PaymentMethod>(PaymentMethod.UPI);
   const [payCashSource, setPayCashSource] = useState<'tracked_personal_cash' | 'untracked_cash'>('tracked_personal_cash');
   const [personalCashBalance, setPersonalCashBalance] = useState<number | null>(null);
@@ -103,7 +104,7 @@ export default function InvestmentDetailPage() {
   const [submittingPay, setSubmittingPay] = useState(false);
 
   // Won / Payout State
-  const [wonDate, setWonDate] = useState(new Date().toISOString().split('T')[0]);
+  const [wonDate, setWonDate] = useState(() => formatDateToInput(new Date()));
   const [wonPayoutAmount, setWonPayoutAmount] = useState('');
   const [wonDestinationType, setWonDestinationType] = useState<'bank' | 'cash'>('bank');
   const [wonAccountId, setWonAccountId] = useState('');
@@ -239,6 +240,7 @@ export default function InvestmentDetailPage() {
     setPayCashSource('tracked_personal_cash');
     setPayAccountId(contrib.accountId || investment.accountId || (accounts[0]?.id || ''));
     setPayNotes('');
+    setPayDate(formatDateToInput(new Date()));
     setShowPayModal(true);
   };
 
@@ -314,7 +316,7 @@ export default function InvestmentDetailPage() {
 
   // Open Won Modal
   const handleOpenWon = () => {
-    setWonDate(investment.winningDate ? investment.winningDate.split('T')[0] : new Date().toISOString().split('T')[0]);
+    setWonDate(investment.winningDate ? formatDateToInput(investment.winningDate) : formatDateToInput(new Date()));
     const est = investment.payoutAmount || investment.monthlyContribution * ((investment.durationMonths || 12) - 1);
     setWonPayoutAmount(String(est > 0 ? est : 50000));
     setWonDestinationType(investment.payoutDestinationType || 'bank');

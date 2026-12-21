@@ -427,7 +427,10 @@ export const updateChitFundMemberSchema = createChitFundMemberSchema.partial().e
 export const createChitFundCollectionSchema = z.object({
   chitFundId: z.string().optional(),
   memberId: z.string().min(1, 'Member is required'),
-  collectionPeriod: z.string().min(1, 'Collection period is required'),
+  collectionPeriod: z
+    .string()
+    .trim()
+    .regex(/^\d{4}-\d{2}$/, 'Collection period must be in YYYY-MM format'),
   chitsCovered: z.number().int().min(1).default(1),
   expectedAmount: z.number().positive('Expected amount must be positive').optional(),
   actualAmountReceived: z.number().nonnegative('Received amount cannot be negative'),
@@ -439,6 +442,49 @@ export const createChitFundCollectionSchema = z.object({
   paymentMethod: z.string().default('upi'),
   reference: z.string().max(100).optional(),
   notes: z.string().max(500).optional(),
+});
+
+export const updateChitFundCollectionSchema = z.object({
+  collectionPeriod: z
+    .string()
+    .trim()
+    .regex(/^\d{4}-\d{2}$/, 'Collection period must be in YYYY-MM format')
+    .optional(),
+  expectedAmount: z.number().positive('Expected amount must be positive').optional(),
+  actualAmountReceived: z.number().positive('Received amount must be greater than zero').optional(),
+  isAlreadyPaid: z.boolean().optional(),
+  collectionDate: z.string().datetime().or(z.string().regex(/^\d{4}-\d{2}-\d{2}/)).optional(),
+  receivingBankAccountId: z.string().nullable().optional().transform((v) => (!v ? undefined : v)),
+  paymentMethod: z.string().optional(),
+  reference: z.string().max(100).nullable().optional(),
+  notes: z.string().max(500).nullable().optional(),
+});
+
+export const bulkChitFundCollectionItemSchema = z.object({
+  memberId: z.string().min(1, 'Member ID is required'),
+  actualAmountReceived: z.number().positive('Payment amount must be greater than zero'),
+  expectedAmount: z.number().positive('Expected amount must be positive').optional(),
+  paymentMethod: z.string().optional(),
+  receivingBankAccountId: z.string().nullable().optional().transform((v) => (!v ? undefined : v)),
+  isAlreadyPaid: z.boolean().optional(),
+  reference: z.string().max(100).optional(),
+  notes: z.string().max(500).optional(),
+});
+
+export const bulkChitFundCollectionSchema = z.object({
+  collectionPeriod: z
+    .string()
+    .trim()
+    .regex(/^\d{4}-\d{2}$/, 'Collection period must be in YYYY-MM format'),
+  collectionDate: z.string().datetime().or(z.string().regex(/^\d{4}-\d{2}-\d{2}/)),
+  defaultPaymentMethod: z.string().default('upi'),
+  defaultReceivingBankAccountId: z.string().nullable().optional().transform((v) => (!v ? undefined : v)),
+  isAlreadyPaid: z.boolean().optional().default(false),
+  idempotencyKey: z.string().trim().min(6, 'Idempotency key is required').max(120),
+  items: z
+    .array(bulkChitFundCollectionItemSchema)
+    .min(1, 'Select at least one member payment to record')
+    .max(100, 'Cannot process more than 100 payments in a single batch'),
 });
 
 export const confirmWinnerSchema = z.object({

@@ -64,6 +64,7 @@ import {
 } from 'lucide-react';
 import {
   formatCurrency,
+  formatDateToInput,
   PaymentMethod,
   PaymentChannel,
   EmiStatus,
@@ -92,7 +93,7 @@ function EmiManagementContent() {
   const [name, setName] = useState('');
   const [lender, setLender] = useState('');
   const [monthlyAmount, setMonthlyAmount] = useState('');
-  const [startDate, setStartDate] = useState(new Date().toISOString().split('T')[0]);
+  const [startDate, setStartDate] = useState(() => formatDateToInput(new Date()));
   const [firstDueDate, setFirstDueDate] = useState('');
   const [dueDay, setDueDay] = useState('');
   const [endDate, setEndDate] = useState('');
@@ -111,7 +112,7 @@ function EmiManagementContent() {
   const [downPaymentPaymentMethod, setDownPaymentPaymentMethod] = useState<PaymentMethod>(PaymentMethod.UPI);
   const [downPaymentAccountId, setDownPaymentAccountId] = useState('');
   const [downPaymentCreditCardId, setDownPaymentCreditCardId] = useState('');
-  const [downPaymentDate, setDownPaymentDate] = useState(new Date().toISOString().split('T')[0]);
+  const [downPaymentDate, setDownPaymentDate] = useState(() => formatDateToInput(new Date()));
   const [downPaymentNotes, setDownPaymentNotes] = useState('');
 
   // Historical Installments Tracking
@@ -376,7 +377,7 @@ function EmiManagementContent() {
         setDownPaymentPaymentMethod(PaymentMethod.UPI);
         setDownPaymentAccountId('');
         setDownPaymentCreditCardId('');
-        setDownPaymentDate(new Date().toISOString().split('T')[0]);
+        setDownPaymentDate(formatDateToInput(new Date()));
         setDownPaymentNotes('');
         fetchData();
         emitDataChange('emi');
@@ -566,8 +567,8 @@ function EmiManagementContent() {
   const openEditModal = (emi: EmiRule) => {
     setEditingEmi(emi);
     setEditMonthlyAmount(emi.monthlyAmount.toString());
-    setEditEndDate(emi.endDate.split('T')[0]);
-    setEditNextEmiDate(emi.nextEmiDate ? new Date(emi.nextEmiDate).toISOString().split('T')[0] : '');
+    setEditEndDate(formatDateToInput(emi.endDate));
+    setEditNextEmiDate(emi.nextEmiDate ? formatDateToInput(emi.nextEmiDate) : '');
     setEditNotes(emi.notes || '');
     setEditPaymentMethod(emi.paymentMethod || PaymentMethod.UPI);
     setEditAccountId(emi.accountId || (accounts.length > 0 ? accounts[0].id : ''));

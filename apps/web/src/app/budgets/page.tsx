@@ -36,7 +36,7 @@ import {
   Calendar,
   Sparkles,
 } from 'lucide-react';
-import { formatCurrency, DEFAULT_EXPENSE_CATEGORIES } from '@finora/shared';
+import { formatCurrency, formatDateToInput, getStartOfDay, getEndOfDay, DEFAULT_EXPENSE_CATEGORIES } from '@finora/shared';
 
 interface BudgetData {
   id: string;
@@ -63,8 +63,8 @@ export default function BudgetsPage() {
 
   // Form State
   const now = new Date();
-  const defaultStart = new Date(now.getFullYear(), now.getMonth(), 1).toISOString().split('T')[0];
-  const defaultEnd = new Date(now.getFullYear(), now.getMonth() + 1, 0).toISOString().split('T')[0];
+  const defaultStart = formatDateToInput(new Date(now.getFullYear(), now.getMonth(), 1));
+  const defaultEnd = formatDateToInput(new Date(now.getFullYear(), now.getMonth() + 1, 0));
 
   const [category, setCategory] = useState('Food');
   const [limitAmount, setLimitAmount] = useState('10000');
@@ -123,8 +123,8 @@ export default function BudgetsPage() {
           category,
           limitAmount: limit,
           period,
-          startDate: new Date(startDate).toISOString(),
-          endDate: new Date(endDate).toISOString(),
+          startDate: getStartOfDay(startDate).toISOString(),
+          endDate: getEndOfDay(endDate).toISOString(),
           alertThresholdPercent: threshold,
         }),
       });

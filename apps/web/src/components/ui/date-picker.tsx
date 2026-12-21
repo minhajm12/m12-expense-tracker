@@ -2,16 +2,32 @@
 
 import * as React from 'react';
 import { Calendar as CalendarIcon, ChevronLeft, ChevronRight } from 'lucide-react';
+import { formatDateToInput } from '@finora/shared';
 import { cn } from '@/lib/utils';
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover';
 import { Button } from '@/components/ui/button';
 
 export interface DatePickerProps {
-  value?: string; // YYYY-MM-DD
+  value?: string; // YYYY-MM-DD (also tolerates ISO strings cleanly)
   onChange: (date: string) => void;
   placeholder?: string;
   className?: string;
   disabled?: boolean;
+  allowClear?: boolean;
+}
+
+function normalizeToDateInputString(rawValue?: string): string {
+  if (!rawValue) return '';
+  const trimmed = rawValue.trim();
+  if (!trimmed) return '';
+  if (/^\d{4}-\d{2}-\d{2}$/.test(trimmed)) {
+    return trimmed;
+  }
+  const d = new Date(trimmed);
+  if (!isNaN(d.getTime())) {
+    return formatDateToInput(d);
+  }
+  return '';
 }
 
 export function DatePicker({
@@ -20,26 +36,36 @@ export function DatePicker({
   placeholder = 'Pick a date',
   className,
   disabled = false,
+  allowClear = true,
 }: DatePickerProps) {
   const [open, setOpen] = React.useState(false);
 
-  // Parse current value
+  const normalizedValue = React.useMemo(
+    () => normalizeToDateInputString(value),
+    [value]
+  );
+
+  // Parse normalized YYYY-MM-DD cleanly into local calendar date (zero UTC shift)
   const parsedDate = React.useMemo(() => {
-    if (!value) return null;
-    const [y, m, d] = value.split('-').map(Number);
+    if (!normalizedValue) return null;
+    const [y, m, d] = normalizedValue.split('-').map(Number);
     if (!y || !m || !d) return null;
     return new Date(y, m - 1, d);
-  }, [value]);
+  }, [normalizedValue]);
 
   const [currentViewMonth, setCurrentViewMonth] = React.useState<Date>(
     () => parsedDate || new Date()
   );
 
+  // Keep calendar month synchronized when value changes externally or popover opens
   React.useEffect(() => {
     if (parsedDate) {
-      setCurrentViewMonth(parsedDate);
+      setCurrentViewMonth(new Date(parsedDate.getFullYear(), parsedDate.getMonth(), 1));
+    } else if (open) {
+      const now = new Date();
+      setCurrentViewMonth(new Date(now.getFullYear(), now.getMonth(), 1));
     }
-  }, [value]);
+  }, [normalizedValue, open, parsedDate]);
 
   const year = currentViewMonth.getFullYear();
   const month = currentViewMonth.getMonth(); // 0-indexed
@@ -69,39 +95,47 @@ export function DatePicker({
     ? parsedDate.toLocaleDateString('en-IN', { day: 'numeric', month: 'short', year: 'numeric' })
     : null;
 
+  const todayStr = formatDateToInput(new Date());
+  const [todayYear, todayMonth, todayDay] = todayStr.split('-').map(Number);
+
   return (
     <Popover open={open} onOpenChange={setOpen}>
       <PopoverTrigger asChild>
         <Button
+          type="button"
           variant="outline"
           disabled={disabled}
           className={cn(
             'w-full justify-start text-left font-normal h-9 px-3 text-xs border-border bg-background hover:bg-accent/50',
-            !value && 'text-muted-foreground',
+            !normalizedValue && 'text-muted-foreground',
             className
           )}
         >
-          <CalendarIcon className="mr-2 h-3.5 w-3.5 text-muted-foreground" />
-          {formattedDisplay || <span>{placeholder}</span>}
+          <CalendarIcon className="mr-2 h-3.5 w-3.5 text-muted-foreground shrink-0" />
+          <span className="truncate">{formattedDisplay || placeholder}</span>
         </Button>
       </PopoverTrigger>
       <PopoverContent className="w-auto p-3" align="start">
         <div className="space-y-3">
           {/* Header */}
-          <div className="flex items-center justify-between">
+          <div className="flex items-center justify-between gap-2">
             <span className="text-xs font-semibold text-foreground">{monthName}</span>
             <div className="flex items-center gap-1">
               <Button
+                type="button"
                 variant="ghost"
                 size="sm"
+                aria-label="Previous month"
                 className="h-7 w-7 p-0"
                 onClick={handlePrevMonth}
               >
                 <ChevronLeft className="h-4 w-4" />
               </Button>
               <Button
+                type="button"
                 variant="ghost"
                 size="sm"
+                aria-label="Next month"
                 className="h-7 w-7 p-0"
                 onClick={handleNextMonth}
               >
@@ -135,9 +169,9 @@ export function DatePicker({
                 parsedDate.getDate() === day;
 
               const isToday =
-                new Date().getFullYear() === year &&
-                new Date().getMonth() === month &&
-                new Date().getDate() === day;
+                todayYear === year &&
+                todayMonth - 1 === month &&
+                todayDay === day;
 
               return (
                 <button
@@ -165,26 +199,24 @@ export function DatePicker({
               type="button"
               className="text-primary hover:underline font-medium"
               onClick={() => {
-                const today = new Date();
-                const y = today.getFullYear();
-                const m = String(today.getMonth() + 1).padStart(2, '0');
-                const d = String(today.getDate()).padStart(2, '0');
-                onChange(`${y}-${m}-${d}`);
+                onChange(formatDateToInput(new Date()));
                 setOpen(false);
               }}
             >
               Today
             </button>
-            <button
-              type="button"
-              className="text-muted-foreground hover:underline"
-              onClick={() => {
-                onChange('');
-                setOpen(false);
-              }}
-            >
-              Clear
-            </button>
+            {allowClear && (
+              <button
+                type="button"
+                className="text-muted-foreground hover:underline"
+                onClick={() => {
+                  onChange('');
+                  setOpen(false);
+                }}
+              >
+                Clear
+              </button>
+            )}
           </div>
         </div>
       </PopoverContent>

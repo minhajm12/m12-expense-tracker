@@ -9,6 +9,9 @@ import {
   updateIncomeCategories,
   getExpenseCategories,
   updateExpenseCategories,
+  getIncomeTrends,
+  getExpenseTrends,
+  getCategoryTrends,
 } from '../controllers/reports';
 
 export const reportsRouter = Router();
@@ -27,3 +30,6 @@ reportsRouter.patch('/income-categories', updateIncomeCategories);
 reportsRouter.get('/expense-categories', getExpenseCategories);
 reportsRouter.put('/expense-categories', updateExpenseCategories);
 reportsRouter.patch('/expense-categories', updateExpenseCategories);
+reportsRouter.get('/income-trends', getIncomeTrends);
+reportsRouter.get('/expense-trends', getExpenseTrends);
+reportsRouter.get('/category-trends', getCategoryTrends);

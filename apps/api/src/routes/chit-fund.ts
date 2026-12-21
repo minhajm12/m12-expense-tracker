@@ -11,6 +11,8 @@ import {
   deleteMember,
   listCollections,
   recordCollection,
+  recordBulkCollections,
+  updateCollection,
   deleteCollection,
   listPayouts,
   recordPayout,
@@ -51,6 +53,9 @@ router.delete('/:id/members/:memberId', asyncHandler(deleteMember));
 // Collections
 router.get('/:id/collections', asyncHandler(listCollections));
 router.post('/:id/collections', asyncHandler(recordCollection));
+router.post('/:id/collections/bulk', asyncHandler(recordBulkCollections));
+router.put('/:id/collections/:collectionId', asyncHandler(updateCollection));
+router.patch('/:id/collections/:collectionId', asyncHandler(updateCollection));
 router.delete('/:id/collections/:collectionId', asyncHandler(deleteCollection));
 
 // Payouts

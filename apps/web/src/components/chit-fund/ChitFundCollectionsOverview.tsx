@@ -24,6 +24,7 @@ import {
   Search,
   ArrowRight,
   Filter,
+  Pencil,
 } from 'lucide-react';
 import {
   ChitFundMember,
@@ -31,6 +32,8 @@ import {
   ChitFundSummary,
   formatCurrency,
   formatCyclePillLabel,
+  safeAdd,
+  safeSubtract,
 } from '@finora/shared';
 
 interface CollectionsOverviewProps {
@@ -41,6 +44,8 @@ interface CollectionsOverviewProps {
   summary: ChitFundSummary | null;
   activeCyclePeriod: string;
   onOpenRecordCollection: (memberId?: string, period?: string) => void;
+  onOpenBulkCollection?: (period?: string) => void;
+  onEditCollection?: (collection: ChitFundCollection) => void;
   onDeleteCollection: (collectionId: string) => void;
 }
 
@@ -52,22 +57,31 @@ export function ChitFundCollectionsOverview({
   summary,
   activeCyclePeriod,
   onOpenRecordCollection,
+  onOpenBulkCollection,
+  onEditCollection,
   onDeleteCollection,
 }: CollectionsOverviewProps) {
   const [selectedCycle, setSelectedCycle] = useState<string>(activeCyclePeriod);
+  const [hasCustomCycleSelection, setHasCustomCycleSelection] = useState(false);
   const [subTab, setSubTab] = useState<'remaining' | 'paid' | 'all'>('remaining');
   const [searchQuery, setSearchQuery] = useState('');
+
+  React.useEffect(() => {
+    if (!hasCustomCycleSelection && activeCyclePeriod && selectedCycle !== activeCyclePeriod) {
+      setSelectedCycle(activeCyclePeriod);
+    }
+  }, [activeCyclePeriod, hasCustomCycleSelection, selectedCycle]);
 
   // Extract all distinct cycles from collections or current period
   const availableCycles = useMemo(() => {
     const cycleSet = new Set<string>();
-    cycleSet.add(activeCyclePeriod);
+    if (activeCyclePeriod) cycleSet.add(activeCyclePeriod.trim());
     collections.forEach((c) => {
-      if (c.collectionPeriod) cycleSet.add(c.collectionPeriod);
+      if (c.collectionPeriod) cycleSet.add(c.collectionPeriod.trim());
     });
-    // Add current month and past/future 3 months if not present
+    // Add current month and past/future 6 months if not present
     const baseDate = new Date();
-    for (let i = -3; i <= 6; i++) {
+    for (let i = -6; i <= 6; i++) {
       const d = new Date(baseDate.getFullYear(), baseDate.getMonth() + i, 1);
       const period = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}`;
       cycleSet.add(period);
@@ -80,34 +94,36 @@ export function ChitFundCollectionsOverview({
     return members.filter((m) => m.status === 'active');
   }, [members]);
 
-  // Collections for the selected cycle
+  // Collections for the selected cycle (trimmed period comparison)
   const cycleCollections = useMemo(() => {
-    return collections.filter((c) => c.collectionPeriod === selectedCycle);
+    const normalizedTarget = (selectedCycle || '').trim();
+    return collections.filter((c) => (c.collectionPeriod || '').trim() === normalizedTarget);
   }, [collections, selectedCycle]);
 
-  const isCashPayment = (m?: string) => m === 'cash' || m === 'cash_in_hand';
+  const isCashPayment = (m?: string, recvAcc?: string) =>
+    m === 'cash_in_hand' || (m === 'cash' && !recvAcc);
 
   // Metrics for selected cycle
   const totalExpectedAmount = useMemo(() => {
-    return activeMembers.reduce((sum, m) => sum + (m.totalExpectedPerPeriod || 5000), 0);
+    return activeMembers.reduce((sum, m) => safeAdd(sum, m.totalExpectedPerPeriod || m.contributionPerChit || 5000), 0);
   }, [activeMembers]);
 
   const totalCollectedAmount = useMemo(() => {
-    return cycleCollections.reduce((sum, c) => sum + (c.actualAmountReceived || 0), 0);
+    return cycleCollections.reduce((sum, c) => safeAdd(sum, c.actualAmountReceived || 0), 0);
   }, [cycleCollections]);
 
-  const remainingAmountDue = Math.max(0, totalExpectedAmount - totalCollectedAmount);
+  const remainingAmountDue = Math.max(0, safeSubtract(totalExpectedAmount, totalCollectedAmount));
 
   const cashCollectionsAmount = useMemo(() => {
     return cycleCollections
-      .filter((c) => isCashPayment(c.paymentMethod))
-      .reduce((sum, c) => sum + (c.actualAmountReceived || 0), 0);
+      .filter((c) => isCashPayment(c.paymentMethod, c.receivingBankAccountId))
+      .reduce((sum, c) => safeAdd(sum, c.actualAmountReceived || 0), 0);
   }, [cycleCollections]);
 
   const upiCollectionsAmount = useMemo(() => {
     return cycleCollections
-      .filter((c) => !isCashPayment(c.paymentMethod))
-      .reduce((sum, c) => sum + (c.actualAmountReceived || 0), 0);
+      .filter((c) => !isCashPayment(c.paymentMethod, c.receivingBankAccountId))
+      .reduce((sum, c) => safeAdd(sum, c.actualAmountReceived || 0), 0);
   }, [cycleCollections]);
 
   // Member breakdown for selected cycle
@@ -120,9 +136,9 @@ export function ChitFundCollectionsOverview({
           (c.memberId as any)?._id === m.id
       );
 
-      const totalPaid = memberCols.reduce((sum, c) => sum + (c.actualAmountReceived || 0), 0);
-      const expected = m.totalExpectedPerPeriod || 5000;
-      const due = Math.max(0, expected - totalPaid);
+      const totalPaid = memberCols.reduce((sum, c) => safeAdd(sum, c.actualAmountReceived || 0), 0);
+      const expected = m.totalExpectedPerPeriod || m.contributionPerChit || 5000;
+      const due = Math.max(0, safeSubtract(expected, totalPaid));
 
       let status: 'completed' | 'partial' | 'pending' = 'pending';
       if (totalPaid >= expected) {
@@ -200,7 +216,10 @@ export function ChitFundCollectionsOverview({
             <span className="text-[11px] font-semibold text-muted-foreground px-2">Cycle:</span>
             <Select
               value={selectedCycle}
-              onValueChange={(val) => setSelectedCycle(val)}
+              onValueChange={(val) => {
+                setHasCustomCycleSelection(true);
+                setSelectedCycle(val);
+              }}
             >
               <SelectTrigger className="h-8 text-xs font-bold font-mono px-2.5 w-[160px]">
                 <SelectValue />
@@ -223,6 +242,17 @@ export function ChitFundCollectionsOverview({
             <Plus className="h-4 w-4" />
             Record Collection
           </Button>
+          {onOpenBulkCollection && (
+            <Button
+              onClick={() => onOpenBulkCollection(selectedCycle)}
+              size="sm"
+              variant="outline"
+              className="gap-2 border-[#7C3AED]/40 text-[#7C3AED] hover:bg-[#7C3AED]/10 hover:text-[#7C3AED] font-semibold"
+            >
+              <Users className="h-4 w-4" />
+              Record Multiple Payments
+            </Button>
+          )}
         </div>
       </div>
 
@@ -593,15 +623,28 @@ export function ChitFundCollectionsOverview({
                           </Badge>
                         </td>
                         <td className="py-3 px-4 text-right">
-                          <Button
-                            variant="ghost"
-                            size="sm"
-                            onClick={() => onDeleteCollection(c.id)}
-                            className="h-7 w-7 p-0 text-muted-foreground hover:text-[#BF0000]"
-                            title="Delete collection"
-                          >
-                            <Trash2 className="h-3.5 w-3.5" />
-                          </Button>
+                          <div className="flex items-center justify-end gap-1">
+                            {onEditCollection && (
+                              <Button
+                                variant="ghost"
+                                size="sm"
+                                onClick={() => onEditCollection(c)}
+                                className="h-7 w-7 p-0 text-muted-foreground hover:text-foreground"
+                                title="Edit collection"
+                              >
+                                <Pencil className="h-3.5 w-3.5" />
+                              </Button>
+                            )}
+                            <Button
+                              variant="ghost"
+                              size="sm"
+                              onClick={() => onDeleteCollection(c.id)}
+                              className="h-7 w-7 p-0 text-muted-foreground hover:text-[#BF0000]"
+                              title="Delete collection"
+                            >
+                              <Trash2 className="h-3.5 w-3.5" />
+                            </Button>
+                          </div>
                         </td>
                       </tr>
                     ))

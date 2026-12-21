@@ -9,6 +9,7 @@ import {
   safeSubtract,
   getStartOfDay,
   getEndOfDay,
+  parseDateInput,
 } from '@finora/shared';
 import { sendSuccess, sendError, AppError } from '../utils/api-response';
 import { recalculateAccountBalance } from '../services/financial';
@@ -35,7 +36,7 @@ export const recordPassThroughReceived = async (req: Request, res: Response): Pr
     userId,
     senderName: validated.senderName.trim(),
     receivedAmount: validated.receivedAmount,
-    receivedDate: new Date(validated.receivedDate),
+    receivedDate: parseDateInput(validated.receivedDate),
     receivingBankAccountId: bankAccount._id,
     reference: validated.reference?.trim() || undefined,
     notes: validated.notes?.trim() || undefined,
@@ -106,7 +107,7 @@ export const recordPassThroughSend = async (req: Request, res: Response): Promis
     _id: new mongoose.Types.ObjectId(),
     recipientName: validated.recipientName.trim(),
     amount: validated.amount,
-    date: new Date(validated.date),
+    date: parseDateInput(validated.date),
     bankAccountId: bankAccount._id,
     reference: validated.reference?.trim() || undefined,
     notes: validated.notes?.trim() || undefined,

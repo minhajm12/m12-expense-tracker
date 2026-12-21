@@ -59,15 +59,21 @@ import {
   ChitFundPayout,
   ChitFundSummary,
   ChitFundCycleDetails,
+  ChitMemberReconciliationRow,
   BankAccount,
   formatCurrency,
   formatCyclePillLabel,
+  formatDateToInput,
+  getChitCycleInfo,
+  parseDateInput,
+  safeAdd,
   safeSubtract,
 } from '@finora/shared';
 import { useDataSync, emitDataChange } from '@/lib/data-sync';
 import { ChitFundWinnersTab } from '@/components/chit-fund/ChitFundWinnersTab';
 import { ChitFundSpinnerWheel } from '@/components/chit-fund/ChitFundSpinnerWheel';
 import { ChitFundCollectionsOverview } from '@/components/chit-fund/ChitFundCollectionsOverview';
+import { ChitFundBulkCollectionDialog } from '@/components/chit-fund/ChitFundBulkCollectionDialog';
 
 type ActiveTab = 'overview' | 'members' | 'collections' | 'winners' | 'spinner' | 'payouts' | 'ledger' | 'reconciliation' | 'reports';
 
@@ -90,13 +96,22 @@ function ChitFundContent() {
   const [bankAccounts, setBankAccounts] = useState<BankAccount[]>([]);
   const [cycles, setCycles] = useState<ChitFundCycleDetails[]>([]);
 
-  // Period Filter for Collections
+  // Period Filter for Collections & Reconciliation
   const [periodFilter, setPeriodFilter] = useState<string>('');
+  const [reconciliationPeriod, setReconciliationPeriod] = useState<string>(
+    () => getChitCycleInfo(new Date()).cyclePeriod
+  );
+  const [hasCustomReconPeriod, setHasCustomReconPeriod] = useState(false);
+  const [reconMemberView, setReconMemberView] = useState<'outstanding' | 'all'>('outstanding');
 
   // Modals
   const [showAddMemberModal, setShowAddMemberModal] = useState(false);
   const [showEditMemberModal, setShowEditMemberModal] = useState(false);
   const [showRecordCollectionModal, setShowRecordCollectionModal] = useState(false);
+  const [showBulkCollectionModal, setShowBulkCollectionModal] = useState(false);
+  const [bulkCollectionInitialPeriod, setBulkCollectionInitialPeriod] = useState<string | undefined>(undefined);
+  const [showEditCollectionModal, setShowEditCollectionModal] = useState(false);
+  const [editingCollection, setEditingCollection] = useState<ChitFundCollection | null>(null);
   const [showRecordPayoutModal, setShowRecordPayoutModal] = useState(false);
   const [showAdjustmentModal, setShowAdjustmentModal] = useState(false);
   const [submitting, setSubmitting] = useState(false);
@@ -116,12 +131,12 @@ function ChitFundContent() {
   // Form States - Collection
   const [collectionMemberId, setCollectionMemberId] = useState('');
   const [collectionPeriod, setCollectionPeriod] = useState(
-    new Date().toISOString().slice(0, 7) // e.g. "2026-10"
+    () => getChitCycleInfo(new Date()).cyclePeriod
   );
   const [collectionChitsCovered, setCollectionChitsCovered] = useState(1);
   const [collectionExpectedAmount, setCollectionExpectedAmount] = useState('5000');
   const [collectionActualAmount, setCollectionActualAmount] = useState('5000');
-  const [collectionDate, setCollectionDate] = useState(new Date().toISOString().slice(0, 10));
+  const [collectionDate, setCollectionDate] = useState(() => formatDateToInput(new Date()));
   const [collectionBankAccountId, setCollectionBankAccountId] = useState('');
   const [collectionSourceAccountId, setCollectionSourceAccountId] = useState('');
   const [collectionPaymentMethod, setCollectionPaymentMethod] = useState<'cash_in_hand' | 'upi'>('upi');
@@ -133,11 +148,11 @@ function ChitFundContent() {
   // Form States - Payout
   const [payoutRecipientName, setPayoutRecipientName] = useState('');
   const [payoutMemberId, setPayoutMemberId] = useState('');
-  const [payoutPeriod, setPayoutPeriod] = useState(new Date().toISOString().slice(0, 7));
+  const [payoutPeriod, setPayoutPeriod] = useState(() => formatDateToInput(new Date()).slice(0, 7));
   const [payoutAmount, setPayoutAmount] = useState('100000');
   const [payoutCashAmount, setPayoutCashAmount] = useState('0');
   const [payoutUpiAmount, setPayoutUpiAmount] = useState('100000');
-  const [payoutDate, setPayoutDate] = useState(new Date().toISOString().slice(0, 10));
+  const [payoutDate, setPayoutDate] = useState(() => formatDateToInput(new Date()));
   const [payoutBankAccountId, setPayoutBankAccountId] = useState('');
   const [payoutReference, setPayoutReference] = useState('');
   const [payoutNotes, setPayoutNotes] = useState('');
@@ -147,7 +162,7 @@ function ChitFundContent() {
   const [adjustmentAmount, setAdjustmentAmount] = useState('');
   const [adjustmentReason, setAdjustmentReason] = useState('Cash Deposit Reconciliation');
   const [adjustmentNotes, setAdjustmentNotes] = useState('');
-  const [adjustmentDate, setAdjustmentDate] = useState(new Date().toISOString().slice(0, 10));
+  const [adjustmentDate, setAdjustmentDate] = useState(() => formatDateToInput(new Date()));
 
 
   const getApiUrl = () => process.env.NEXT_PUBLIC_API_URL || 'http://localhost:5000';
@@ -166,11 +181,14 @@ function ChitFundContent() {
   }, [searchParams]);
 
   // Load Chit Fund & Master Data
-  const loadChitFundData = async () => {
+  const loadChitFundData = async (overrideReconPeriod?: string) => {
     setLoading(true);
     try {
       // 1. Get or Create Chit Fund
-      const fundRes = await fetch(`${getApiUrl()}/api/v1/chit-funds`, { credentials: 'include' });
+      const fundRes = await fetch(`${getApiUrl()}/api/v1/chit-funds`, {
+        credentials: 'include',
+        cache: 'no-store',
+      });
       const fundJson = await fundRes.json();
       if (!fundRes.ok || !fundJson.success) {
         toast.error('Failed to load Chit Fund');
@@ -181,17 +199,29 @@ function ChitFundContent() {
       const activeFund: ChitFund = fundJson.data;
       setFund(activeFund);
 
+      const effectiveReconPeriod =
+        overrideReconPeriod ||
+        (hasCustomReconPeriod ? reconciliationPeriod : activeFund.currentPeriod) ||
+        activeFund.currentPeriod;
+
+      if (!hasCustomReconPeriod && !overrideReconPeriod && activeFund.currentPeriod) {
+        setReconciliationPeriod(activeFund.currentPeriod);
+      }
+
       // 2. Fetch parallel fund metrics
       const [summaryRes, membersRes, collectionsRes, payoutsRes, ledgerRes, reconRes, accountsRes, cyclesRes] =
         await Promise.all([
-          fetch(`${getApiUrl()}/api/v1/chit-funds/${activeFund.id}/summary`, { credentials: 'include' }),
-          fetch(`${getApiUrl()}/api/v1/chit-funds/${activeFund.id}/members`, { credentials: 'include' }),
-          fetch(`${getApiUrl()}/api/v1/chit-funds/${activeFund.id}/collections`, { credentials: 'include' }),
-          fetch(`${getApiUrl()}/api/v1/chit-funds/${activeFund.id}/payouts`, { credentials: 'include' }),
-          fetch(`${getApiUrl()}/api/v1/chit-funds/${activeFund.id}/ledger`, { credentials: 'include' }),
-          fetch(`${getApiUrl()}/api/v1/chit-funds/${activeFund.id}/reconciliation`, { credentials: 'include' }),
-          fetch(`${getApiUrl()}/api/v1/accounts`, { credentials: 'include' }),
-          fetch(`${getApiUrl()}/api/v1/chit-funds/${activeFund.id}/cycles`, { credentials: 'include' }),
+          fetch(`${getApiUrl()}/api/v1/chit-funds/${activeFund.id}/summary`, { credentials: 'include', cache: 'no-store' }),
+          fetch(`${getApiUrl()}/api/v1/chit-funds/${activeFund.id}/members`, { credentials: 'include', cache: 'no-store' }),
+          fetch(`${getApiUrl()}/api/v1/chit-funds/${activeFund.id}/collections`, { credentials: 'include', cache: 'no-store' }),
+          fetch(`${getApiUrl()}/api/v1/chit-funds/${activeFund.id}/payouts`, { credentials: 'include', cache: 'no-store' }),
+          fetch(`${getApiUrl()}/api/v1/chit-funds/${activeFund.id}/ledger`, { credentials: 'include', cache: 'no-store' }),
+          fetch(
+            `${getApiUrl()}/api/v1/chit-funds/${activeFund.id}/reconciliation${effectiveReconPeriod ? `?period=${encodeURIComponent(effectiveReconPeriod)}` : ''}`,
+            { credentials: 'include', cache: 'no-store' }
+          ),
+          fetch(`${getApiUrl()}/api/v1/accounts`, { credentials: 'include', cache: 'no-store' }),
+          fetch(`${getApiUrl()}/api/v1/chit-funds/${activeFund.id}/cycles`, { credentials: 'include', cache: 'no-store' }),
         ]);
 
       const [summaryJson, membersJson, collectionsJson, payoutsJson, ledgerJson, reconJson, accountsJson, cyclesJson] =
@@ -240,6 +270,42 @@ function ChitFundContent() {
     }
   }, [isAuthenticated]);
 
+  const handleReconciliationPeriodChange = async (nextPeriod: string) => {
+    setHasCustomReconPeriod(true);
+    setReconciliationPeriod(nextPeriod);
+    if (!fund) return;
+    try {
+      const res = await fetch(
+        `${getApiUrl()}/api/v1/chit-funds/${fund.id}/reconciliation?period=${encodeURIComponent(nextPeriod)}`,
+        { credentials: 'include', cache: 'no-store' }
+      );
+      const json = await res.json();
+      if (res.ok && json.success) {
+        setReconciliation(json.data || null);
+      }
+    } catch {
+      toast.error('Failed to load reconciliation for selected cycle');
+    }
+  };
+
+  // Distinct cycle list for dropdowns (current cycle + past/future 6 months + existing collection periods)
+  const availableCyclePeriods = useMemo(() => {
+    const cycleSet = new Set<string>();
+    const activePeriod = summary?.currentPeriod || fund?.currentPeriod || getChitCycleInfo(new Date()).cyclePeriod;
+    if (activePeriod) cycleSet.add(activePeriod.trim());
+    if (collectionPeriod) cycleSet.add(collectionPeriod.trim());
+    if (reconciliationPeriod) cycleSet.add(reconciliationPeriod.trim());
+    collections.forEach((c) => {
+      if (c.collectionPeriod) cycleSet.add(c.collectionPeriod.trim());
+    });
+    const baseDate = new Date();
+    for (let i = -6; i <= 6; i++) {
+      const d = new Date(baseDate.getFullYear(), baseDate.getMonth() + i, 1);
+      cycleSet.add(`${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}`);
+    }
+    return Array.from(cycleSet).sort().reverse();
+  }, [summary?.currentPeriod, fund?.currentPeriod, collectionPeriod, reconciliationPeriod, collections]);
+
   // Handle Member Form Changes
   const calculatedMemberExpected = useMemo(() => {
     return parseFloat(memberContributionPerChit) || 5000;
@@ -284,7 +350,8 @@ function ChitFundContent() {
         setMemberNotes('');
         setMemberHasPreviouslyWon(false);
         setMemberPreviousWinCycle('');
-        loadChitFundData();
+        await loadChitFundData();
+        emitDataChange('all');
       } else {
         toast.error(json.error?.message || 'Failed to add member');
       }
@@ -346,7 +413,8 @@ function ChitFundContent() {
         toast.success(`Member "${memberName}" updated!`);
         setShowEditMemberModal(false);
         setEditingMember(null);
-        loadChitFundData();
+        await loadChitFundData();
+        emitDataChange('all');
       } else {
         toast.error(json.error?.message || 'Failed to update member');
       }
@@ -387,65 +455,70 @@ function ChitFundContent() {
     }
   };
 
-  // Calculate outstanding member dues for the selected collection cycle (Requirement 3.2)
+  // Calculate outstanding member dues for the selected collection cycle cleanly
+  const computeMemberOutstandingForPeriod = (m: ChitFundMember, periodStr: string) => {
+    const normalizedPeriod = (periodStr || '').trim();
+    const collectionsForPeriod = collections.filter(
+      (c) =>
+        (c.collectionPeriod || '').trim() === normalizedPeriod &&
+        ((c.memberId as any)?.id === m.id ||
+          (c.memberId as any)?._id === m.id ||
+          (c.memberId as any) === m.id ||
+          c.memberId === m.id)
+    );
+    const totalPaid = collectionsForPeriod.reduce(
+      (sum, c) => safeAdd(sum, c.actualAmountReceived || 0),
+      0
+    );
+    const expected = m.totalExpectedPerPeriod || m.contributionPerChit || 5000;
+    const due = Math.max(0, safeSubtract(expected, totalPaid));
+    return {
+      member: m,
+      expected,
+      totalPaid,
+      due,
+      isFullyPaid: due <= 0,
+    };
+  };
+
   const outstandingMembersForCollection = useMemo(() => {
     return members
       .filter((m) => m.status === 'active')
-      .map((m) => {
-        const collectionsForPeriod = collections.filter(
-          (c) =>
-            c.collectionPeriod === collectionPeriod &&
-            ((c.memberId as any)?.id === m.id ||
-              (c.memberId as any)?._id === m.id ||
-              (c.memberId as any) === m.id ||
-              c.memberId === m.id ||
-              (Boolean(c.memberName) && c.memberName === m.name))
-        );
-        const totalPaid = collectionsForPeriod.reduce(
-          (sum, c) => sum + (c.actualAmountReceived || 0),
-          0
-        );
-        const due = Math.max(0, m.totalExpectedPerPeriod - totalPaid);
-        return {
-          member: m,
-          totalPaid,
-          due,
-          isFullyPaid: due <= 0,
-        };
-      });
+      .map((m) => computeMemberOutstandingForPeriod(m, collectionPeriod));
   }, [members, collections, collectionPeriod]);
 
   // Handle Collection Recording
-  const handleSelectMemberForCollection = (mId: string) => {
+  const handleSelectMemberForCollection = (mId: string, overridePeriod?: string) => {
     setCollectionMemberId(mId);
-    const item = outstandingMembersForCollection.find((i) => i.member.id === mId);
-    if (item) {
-      setCollectionChitsCovered(item.member.numberOfChits || 1);
-      // Autofill with the remaining outstanding due for this cycle
-      const defaultAmt = item.due > 0 ? item.due : (item.member.totalExpectedPerPeriod || 5000);
-      setCollectionExpectedAmount(defaultAmt.toString());
-      setCollectionActualAmount(defaultAmt.toString());
-    } else {
-      const m = members.find((item) => item.id === mId);
-      if (m) {
-        setCollectionChitsCovered(m.numberOfChits || 1);
-        const defaultAmt = m.totalExpectedPerPeriod || m.contributionPerChit || 5000;
-        setCollectionExpectedAmount(defaultAmt.toString());
-        setCollectionActualAmount(defaultAmt.toString());
-      }
+    const targetPeriod = overridePeriod || collectionPeriod;
+    const m = members.find((item) => item.id === mId);
+    if (m) {
+      const info = computeMemberOutstandingForPeriod(m, targetPeriod);
+      setCollectionChitsCovered(m.numberOfChits || 1);
+      const memberExpected = info.expected;
+      const defaultActual = info.due > 0 ? info.due : memberExpected;
+      setCollectionExpectedAmount(memberExpected.toString());
+      setCollectionActualAmount(defaultActual.toString());
     }
   };
 
   const handleOpenRecordCollectionModal = (mId?: string, period?: string) => {
-    if (period) {
-      setCollectionPeriod(period);
-    }
+    const targetPeriod = (
+      period ||
+      summary?.currentPeriod ||
+      fund?.currentPeriod ||
+      getChitCycleInfo(new Date()).cyclePeriod
+    ).trim();
+    setCollectionPeriod(targetPeriod);
+    setCollectionDate(formatDateToInput(new Date()));
+
     if (mId) {
-      handleSelectMemberForCollection(mId);
+      handleSelectMemberForCollection(mId, targetPeriod);
     } else {
       setCollectionMemberId('');
-      setCollectionExpectedAmount('5000');
-      setCollectionActualAmount('5000');
+      const defaultExpected = (fund?.defaultContributionPerChit || 5000).toString();
+      setCollectionExpectedAmount(defaultExpected);
+      setCollectionActualAmount(defaultExpected);
     }
     // Set default payment method and bank account
     if (!collectionPaymentMethod) {
@@ -464,6 +537,17 @@ function ChitFundContent() {
     setShowRecordCollectionModal(true);
   };
 
+  const handleOpenBulkCollectionModal = (period?: string) => {
+    const targetPeriod = (
+      period ||
+      summary?.currentPeriod ||
+      fund?.currentPeriod ||
+      getChitCycleInfo(new Date()).cyclePeriod
+    ).trim();
+    setBulkCollectionInitialPeriod(targetPeriod);
+    setShowBulkCollectionModal(true);
+  };
+
   const handleRecordCollection = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!fund) return;
@@ -476,6 +560,12 @@ function ChitFundContent() {
     const expected = parseFloat(collectionExpectedAmount) || 0;
     if (actual <= 0) {
       toast.error('Please enter a valid amount received');
+      return;
+    }
+
+    const trimmedPeriod = collectionPeriod.trim();
+    if (!/^\d{4}-\d{2}$/.test(trimmedPeriod)) {
+      toast.error('Cycle period must be in YYYY-MM format (e.g. 2026-12)');
       return;
     }
 
@@ -505,12 +595,12 @@ function ChitFundContent() {
         credentials: 'include',
         body: JSON.stringify({
           memberId: collectionMemberId,
-          collectionPeriod,
+          collectionPeriod: trimmedPeriod,
           chitsCovered: collectionChitsCovered || 1,
           expectedAmount: expected,
           actualAmountReceived: actual,
           isAlreadyPaid: collectionIsAlreadyPaid,
-          collectionDate: new Date(collectionDate).toISOString(),
+          collectionDate: parseDateInput(collectionDate).toISOString(),
           receivingBankAccountId: collectionPaymentMethod === 'upi' ? (collectionBankAccountId || undefined) : undefined,
           paymentMethod: collectionPaymentMethod,
           reference: collectionReference.trim() || undefined,
@@ -540,6 +630,82 @@ function ChitFundContent() {
     }
   };
 
+  const handleOpenEditCollectionModal = (col: ChitFundCollection) => {
+    setEditingCollection(col);
+    setCollectionMemberId(col.memberId);
+    setCollectionPeriod((col.collectionPeriod || getChitCycleInfo(new Date()).cyclePeriod).trim());
+    setCollectionExpectedAmount((col.expectedAmount || 5000).toString());
+    setCollectionActualAmount((col.actualAmountReceived || 0).toString());
+    const isCash = col.paymentMethod === 'cash_in_hand' || (col.paymentMethod === 'cash' && !col.receivingBankAccountId);
+    setCollectionPaymentMethod(isCash ? 'cash_in_hand' : 'upi');
+    const designated = bankAccounts.find((a) => a.isChitFundAccount);
+    setCollectionBankAccountId(col.receivingBankAccountId || designated?.id || bankAccounts[0]?.id || '');
+    setCollectionDate(
+      col.collectionDate ? formatDateToInput(col.collectionDate) : formatDateToInput(new Date())
+    );
+    setCollectionIsAlreadyPaid(Boolean(col.isAlreadyPaid));
+    setCollectionReference(col.reference || '');
+    setCollectionNotes(col.notes || '');
+    setShowEditCollectionModal(true);
+  };
+
+  const handleUpdateCollection = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!fund || !editingCollection) return;
+
+    const actual = parseFloat(collectionActualAmount);
+    if (isNaN(actual) || actual <= 0) {
+      toast.error('Please enter a valid positive contribution amount');
+      return;
+    }
+
+    const trimmedPeriod = collectionPeriod.trim();
+    if (!/^\d{4}-\d{2}$/.test(trimmedPeriod)) {
+      toast.error('Cycle period must be in YYYY-MM format');
+      return;
+    }
+
+    setSubmitting(true);
+    try {
+      const res = await fetch(
+        `${getApiUrl()}/api/v1/chit-funds/${fund.id}/collections/${editingCollection.id}`,
+        {
+          method: 'PATCH',
+          headers: { 'Content-Type': 'application/json' },
+          credentials: 'include',
+          body: JSON.stringify({
+            collectionPeriod: trimmedPeriod,
+            expectedAmount: parseFloat(collectionExpectedAmount) || editingCollection.expectedAmount || 5000,
+            actualAmountReceived: actual,
+            isAlreadyPaid: collectionIsAlreadyPaid,
+            collectionDate: parseDateInput(collectionDate).toISOString(),
+            paymentMethod: collectionPaymentMethod,
+            receivingBankAccountId:
+              collectionPaymentMethod === 'upi' ? (collectionBankAccountId || null) : null,
+            reference: collectionReference.trim() || null,
+            notes: collectionNotes.trim() || null,
+          }),
+        }
+      );
+
+      const json = await res.json();
+      if (res.ok && json.success) {
+        toast.success('Collection updated and reconciliation recalculated!');
+        setShowEditCollectionModal(false);
+        setEditingCollection(null);
+        await loadChitFundData();
+        emitDataChange('accounts');
+        emitDataChange('all');
+      } else {
+        toast.error(json.error?.message || 'Failed to update collection');
+      }
+    } catch {
+      toast.error('Network error updating collection');
+    } finally {
+      setSubmitting(false);
+    }
+  };
+
   const handleDeleteCollection = async (cId: string) => {
     if (!fund) return;
     if (!confirm('Are you sure you want to delete this collection entry? Any bank balance deposit will be safely reversed.'))
@@ -553,7 +719,9 @@ function ChitFundContent() {
       const json = await res.json();
       if (res.ok && json.success) {
         toast.success('Collection entry deleted');
-        loadChitFundData();
+        await loadChitFundData();
+        emitDataChange('accounts');
+        emitDataChange('all');
       } else {
         toast.error(json.error?.message || 'Failed to delete collection');
       }
@@ -611,7 +779,7 @@ function ChitFundContent() {
           amount: amt,
           cashAmount: cash,
           upiAmount: upi,
-          payoutDate: new Date(payoutDate).toISOString(),
+          payoutDate: parseDateInput(payoutDate).toISOString(),
           sourceBankAccountId: upi > 0 ? payoutBankAccountId : undefined,
           status: payoutStatus,
           reference: payoutReference.trim() || undefined,
@@ -656,7 +824,9 @@ function ChitFundContent() {
       const json = await res.json();
       if (res.ok && json.success) {
         toast.success('Payout deleted and balance safely restored');
-        loadChitFundData();
+        await loadChitFundData();
+        emitDataChange('accounts');
+        emitDataChange('all');
       } else {
         toast.error(json.error?.message || 'Failed to delete payout');
       }
@@ -689,7 +859,7 @@ function ChitFundContent() {
           amount: amt,
           reason: adjustmentReason.trim(),
           notes: adjustmentNotes.trim() || undefined,
-          date: new Date(adjustmentDate).toISOString(),
+          date: parseDateInput(adjustmentDate).toISOString(),
         }),
       });
 
@@ -699,7 +869,9 @@ function ChitFundContent() {
         setShowAdjustmentModal(false);
         setAdjustmentAmount('');
         setAdjustmentNotes('');
-        loadChitFundData();
+        await loadChitFundData();
+        emitDataChange('accounts');
+        emitDataChange('all');
       } else {
         toast.error(json.error?.message || 'Failed to record adjustment');
       }
@@ -784,13 +956,22 @@ function ChitFundContent() {
         </div>
 
         <div className="flex items-center gap-2 flex-wrap">
-          <Button onClick={loadChitFundData} variant="outline" size="sm" className="gap-2">
+          <Button onClick={() => loadChitFundData()} variant="outline" size="sm" className="gap-2">
             <RefreshCw className={`h-4 w-4 ${loading ? 'animate-spin' : ''}`} />
             Refresh
           </Button>
           <Button onClick={() => handleOpenRecordCollectionModal()} size="sm" className="gap-2 bg-emerald-600 hover:bg-emerald-700 text-white">
             <ArrowDownLeft className="h-4 w-4" />
             Record Collection
+          </Button>
+          <Button
+            onClick={() => handleOpenBulkCollectionModal()}
+            variant="outline"
+            size="sm"
+            className="gap-2 border-[#7C3AED]/40 text-[#7C3AED] hover:bg-[#7C3AED]/10 hover:text-[#7C3AED]"
+          >
+            <Users className="h-4 w-4" />
+            Record Multiple Payments
           </Button>
           <Button onClick={() => setShowRecordPayoutModal(true)} size="sm" className="gap-2 bg-indigo-600 hover:bg-indigo-700 text-white">
             <ArrowUpRight className="h-4 w-4" />
@@ -994,6 +1175,14 @@ function ChitFundContent() {
                 >
                   <ArrowDownLeft className="h-4 w-4" />
                   Record Member Contribution
+                </Button>
+                <Button
+                  onClick={() => handleOpenBulkCollectionModal()}
+                  variant="outline"
+                  className="w-full justify-start gap-2 border-[#7C3AED]/40 text-[#7C3AED] hover:bg-[#7C3AED]/10 hover:text-[#7C3AED] text-xs h-10"
+                >
+                  <Users className="h-4 w-4" />
+                  Record Multiple Payments
                 </Button>
                 <Button
                   onClick={() => setShowRecordPayoutModal(true)}
@@ -1225,8 +1414,10 @@ function ChitFundContent() {
           members={members}
           collections={collections}
           summary={summary}
-          activeCyclePeriod={summary?.currentPeriod || new Date().toISOString().slice(0, 7)}
+          activeCyclePeriod={summary?.currentPeriod || fund.currentPeriod || getChitCycleInfo(new Date()).cyclePeriod}
           onOpenRecordCollection={(memberId, period) => handleOpenRecordCollectionModal(memberId, period)}
+          onOpenBulkCollection={(period) => handleOpenBulkCollectionModal(period)}
+          onEditCollection={(collection) => handleOpenEditCollectionModal(collection)}
           onDeleteCollection={(collectionId) => handleDeleteCollection(collectionId)}
         />
       )}
@@ -1569,50 +1760,255 @@ function ChitFundContent() {
             </Card>
           </div>
 
-          {/* Outstanding Member Dues for Current Period */}
-          {reconciliation?.outstandingMemberDues && reconciliation.outstandingMemberDues.length > 0 && (
-            <Card className="border-border bg-card">
-              <CardHeader className="pb-3">
-                <CardTitle className="text-base font-bold flex items-center gap-2">
-                  <AlertTriangle className="h-4 w-4 text-amber-500" />
-                  Outstanding Dues for Current Period ({fund?.currentPeriod})
-                </CardTitle>
-                <CardDescription className="text-xs">
-                  Active members with pending or partial contributions
-                </CardDescription>
-              </CardHeader>
-              <CardContent className="pt-0">
-                <div className="overflow-x-auto">
-                  <table className="w-full text-xs text-left">
-                    <thead className="text-[11px] uppercase tracking-wider text-muted-foreground border-b border-border">
-                      <tr>
-                        <th className="py-2.5">Member</th>
-                        <th className="py-2.5 text-right">Expected</th>
-                        <th className="py-2.5 text-right">Paid</th>
-                        <th className="py-2.5 text-right">Amount Due</th>
-                      </tr>
-                    </thead>
-                    <tbody className="divide-y divide-border/60">
-                      {reconciliation.outstandingMemberDues.map((due: any) => (
-                        <tr key={due.memberId} className="hover:bg-muted/40">
-                          <td className="py-2.5 font-semibold text-foreground">{due.memberName}</td>
-                          <td className="py-2.5 text-right font-mono text-muted-foreground">
-                            {formatCurrency(due.expected, fund?.currency || 'INR')}
-                          </td>
-                          <td className="py-2.5 text-right font-mono text-[#05A100]">
-                            {formatCurrency(due.received, fund?.currency || 'INR')}
-                          </td>
-                          <td className="py-2.5 text-right font-mono font-bold text-[#CC0000]">
-                            {formatCurrency(due.outstanding, fund?.currency || 'INR')}
-                          </td>
-                        </tr>
-                      ))}
-                    </tbody>
-                  </table>
+          {/* Outstanding Dues & Member Reconciliation for Selected Period */}
+          <Card className="border-border bg-card">
+            <CardHeader className="pb-3 space-y-3 border-b border-border/60">
+              <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
+                <div>
+                  <CardTitle className="text-base font-bold flex items-center gap-2">
+                    <AlertTriangle className="h-4 w-4 text-amber-500" />
+                    Outstanding Dues for Current Period ({reconciliation?.selectedPeriod || reconciliationPeriod || fund?.currentPeriod})
+                  </CardTitle>
+                  <CardDescription className="text-xs mt-0.5">
+                    Cycle-matched Cash in Hand, UPI &amp; historical contributions reconciled against member expectations
+                  </CardDescription>
                 </div>
-              </CardContent>
-            </Card>
-          )}
+
+                <div className="flex flex-wrap items-center gap-2">
+                  <div className="flex items-center gap-1.5 bg-muted/40 p-1 rounded-lg border border-border">
+                    <span className="text-[11px] font-semibold text-muted-foreground px-1.5">Cycle:</span>
+                    <Select
+                      value={reconciliation?.selectedPeriod || reconciliationPeriod}
+                      onValueChange={handleReconciliationPeriodChange}
+                    >
+                      <SelectTrigger className="h-7 text-xs font-mono font-bold w-[150px]">
+                        <SelectValue />
+                      </SelectTrigger>
+                      <SelectContent>
+                        {availableCyclePeriods.map((p) => (
+                          <SelectItem key={p} value={p} className="text-xs font-mono">
+                            {formatCyclePillLabel(p)} ({p})
+                          </SelectItem>
+                        ))}
+                      </SelectContent>
+                    </Select>
+                  </div>
+
+                  <div className="flex items-center gap-1 p-1 bg-muted/40 rounded-lg border border-border">
+                    <button
+                      type="button"
+                      onClick={() => setReconMemberView('outstanding')}
+                      className={`px-2.5 py-1 rounded-md text-[11px] font-semibold transition-colors ${
+                        reconMemberView === 'outstanding'
+                          ? 'bg-background text-foreground shadow-xs'
+                          : 'text-muted-foreground hover:text-foreground'
+                      }`}
+                    >
+                      Outstanding ({reconciliation?.outstandingMemberDues?.length ?? 0})
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setReconMemberView('all')}
+                      className={`px-2.5 py-1 rounded-md text-[11px] font-semibold transition-colors ${
+                        reconMemberView === 'all'
+                          ? 'bg-background text-foreground shadow-xs'
+                          : 'text-muted-foreground hover:text-foreground'
+                      }`}
+                    >
+                      All Members ({reconciliation?.memberReconciliation?.length ?? 0})
+                    </button>
+                  </div>
+
+                  <Button
+                    type="button"
+                    size="sm"
+                    variant="outline"
+                    onClick={() =>
+                      handleOpenBulkCollectionModal(
+                        reconciliation?.selectedPeriod || reconciliationPeriod
+                      )
+                    }
+                    className="h-8 gap-1.5 text-xs border-[#7C3AED]/40 text-[#7C3AED] hover:bg-[#7C3AED]/10 hover:text-[#7C3AED]"
+                  >
+                    <Users className="h-3.5 w-3.5" />
+                    Record Multiple Payments
+                  </Button>
+                </div>
+              </div>
+
+              {/* Cycle Summary Strip (Derived identically from member reconciliation) */}
+              {reconciliation?.reconciliationSummary && (
+                <div className="grid grid-cols-2 xsm:grid-cols-3 lg:grid-cols-6 gap-2.5 pt-1">
+                  <div className="rounded-lg border border-border/70 bg-muted/20 px-3 py-2">
+                    <span className="text-[10px] uppercase tracking-wider text-muted-foreground block">Expected</span>
+                    <span className="text-xs font-mono font-bold text-foreground">
+                      {formatCurrency(reconciliation.reconciliationSummary.totalExpected, fund?.currency || 'INR')}
+                    </span>
+                  </div>
+                  <div className="rounded-lg border border-border/70 bg-muted/20 px-3 py-2">
+                    <span className="text-[10px] uppercase tracking-wider text-muted-foreground block">Collected</span>
+                    <span className="text-xs font-mono font-bold text-[#05A100]">
+                      {formatCurrency(reconciliation.reconciliationSummary.totalCollected, fund?.currency || 'INR')}
+                    </span>
+                  </div>
+                  <div className="rounded-lg border border-border/70 bg-muted/20 px-3 py-2">
+                    <span className="text-[10px] uppercase tracking-wider text-muted-foreground block">Outstanding</span>
+                    <span className="text-xs font-mono font-bold text-[#CC0000]">
+                      {formatCurrency(reconciliation.reconciliationSummary.totalOutstanding, fund?.currency || 'INR')}
+                    </span>
+                  </div>
+                  <div className="rounded-lg border border-border/70 bg-muted/20 px-3 py-2">
+                    <span className="text-[10px] uppercase tracking-wider text-muted-foreground block">Fully Paid</span>
+                    <span className="text-xs font-mono font-bold text-[#05A100]">
+                      {reconciliation.reconciliationSummary.fullyPaidCount} members
+                    </span>
+                  </div>
+                  <div className="rounded-lg border border-border/70 bg-muted/20 px-3 py-2">
+                    <span className="text-[10px] uppercase tracking-wider text-muted-foreground block">Partial</span>
+                    <span className="text-xs font-mono font-bold text-amber-400">
+                      {reconciliation.reconciliationSummary.partialCount} members
+                    </span>
+                  </div>
+                  <div className="rounded-lg border border-border/70 bg-muted/20 px-3 py-2">
+                    <span className="text-[10px] uppercase tracking-wider text-muted-foreground block">Pending</span>
+                    <span className="text-xs font-mono font-bold text-[#CC0000]">
+                      {reconciliation.reconciliationSummary.pendingCount} members
+                    </span>
+                  </div>
+                </div>
+              )}
+            </CardHeader>
+
+            <CardContent className="pt-3">
+              {(() => {
+                const targetPeriod = reconciliation?.selectedPeriod || reconciliationPeriod || fund?.currentPeriod || '';
+                const rows: ChitMemberReconciliationRow[] =
+                  reconMemberView === 'all'
+                    ? (reconciliation?.memberReconciliation || [])
+                    : (reconciliation?.outstandingMemberDues || []);
+
+                if (rows.length === 0) {
+                  return (
+                    <div className="py-8 text-center">
+                      <CheckCircle2 className="h-8 w-8 text-[#05A100] mx-auto mb-2" />
+                      <p className="text-sm font-bold text-foreground">
+                        {reconMemberView === 'outstanding'
+                          ? `All active members have fully paid for ${targetPeriod}!`
+                          : `No active members found for ${targetPeriod}.`}
+                      </p>
+                      <p className="text-xs text-muted-foreground mt-0.5">
+                        Zero pending or partial contributions remaining for this cycle.
+                      </p>
+                    </div>
+                  );
+                }
+
+                return (
+                  <div className="overflow-x-auto">
+                    <table className="w-full text-xs text-left">
+                      <thead className="text-[11px] uppercase tracking-wider text-muted-foreground border-b border-border">
+                        <tr>
+                          <th className="py-2.5 pr-3">Member</th>
+                          <th className="py-2.5 px-3 text-right">Expected</th>
+                          <th className="py-2.5 px-3 text-right">Paid</th>
+                          <th className="py-2.5 px-3 text-right">Amount Due</th>
+                          <th className="py-2.5 px-3 text-center">Status</th>
+                          <th className="py-2.5 pl-3 text-right">Action</th>
+                        </tr>
+                      </thead>
+                      <tbody className="divide-y divide-border/60">
+                        {rows.map((due) => (
+                          <tr key={due.memberId} className="hover:bg-muted/40 align-top">
+                            <td className="py-2.5 pr-3">
+                              <span className="font-semibold text-foreground block">{due.memberName}</span>
+                              {due.payments && due.payments.length > 0 && (
+                                <div className="mt-1 flex flex-wrap gap-1">
+                                  {due.payments.map((p) => {
+                                    const matchedFullCol = collections.find((c) => c.id === p.id);
+                                    const isCash = p.paymentMethod === 'cash_in_hand' || (p.paymentMethod === 'cash' && !p.receivingBankAccountId);
+                                    return (
+                                      <span
+                                        key={p.id}
+                                        className="inline-flex items-center gap-1 rounded border border-border/70 bg-muted/40 px-1.5 py-0.5 text-[10px] text-muted-foreground font-mono"
+                                      >
+                                        <span>
+                                          {formatCurrency(p.amount, fund?.currency || 'INR')} • {isCash ? 'Cash' : 'UPI'}
+                                        </span>
+                                        {matchedFullCol && (
+                                          <button
+                                            type="button"
+                                            onClick={() => handleOpenEditCollectionModal(matchedFullCol)}
+                                            title="Edit payment"
+                                            className="hover:text-foreground ml-0.5"
+                                          >
+                                            <Pencil className="h-2.5 w-2.5" />
+                                          </button>
+                                        )}
+                                      </span>
+                                    );
+                                  })}
+                                </div>
+                              )}
+                            </td>
+                            <td className="py-2.5 px-3 text-right font-mono text-muted-foreground">
+                              {formatCurrency(due.expected, fund?.currency || 'INR')}
+                            </td>
+                            <td className="py-2.5 px-3 text-right font-mono text-[#05A100]">
+                              {formatCurrency(due.received, fund?.currency || 'INR')}
+                              {due.overpaidAmount > 0 && (
+                                <span className="block text-[10px] text-purple-400">
+                                  (+{formatCurrency(due.overpaidAmount, fund?.currency || 'INR')} overpaid)
+                                </span>
+                              )}
+                            </td>
+                            <td className="py-2.5 px-3 text-right font-mono font-bold text-[#CC0000]">
+                              {formatCurrency(due.outstanding, fund?.currency || 'INR')}
+                            </td>
+                            <td className="py-2.5 px-3 text-center">
+                              <Badge
+                                variant="outline"
+                                className={`text-[10px] capitalize ${
+                                  due.status === 'completed' || due.status === 'overpaid'
+                                    ? 'bg-emerald-500/10 text-emerald-400 border-emerald-500/30'
+                                    : due.status === 'partial'
+                                    ? 'bg-amber-500/10 text-amber-400 border-amber-500/30'
+                                    : 'bg-rose-500/10 text-rose-400 border-rose-500/30'
+                                }`}
+                              >
+                                {due.status === 'completed'
+                                  ? 'Fully Paid'
+                                  : due.status === 'partial'
+                                  ? 'Partially Paid'
+                                  : due.status === 'overpaid'
+                                  ? 'Overpaid'
+                                  : 'Pending'}
+                              </Badge>
+                            </td>
+                            <td className="py-2.5 pl-3 text-right">
+                              {due.outstanding > 0 ? (
+                                <Button
+                                  type="button"
+                                  size="sm"
+                                  variant="outline"
+                                  onClick={() => handleOpenRecordCollectionModal(due.memberId, targetPeriod)}
+                                  className="h-7 px-2 text-[11px] gap-1 text-emerald-400 border-emerald-500/30 hover:bg-emerald-500/10"
+                                >
+                                  <Plus className="h-3 w-3" />
+                                  Pay
+                                </Button>
+                              ) : (
+                                <span className="text-[11px] text-muted-foreground">—</span>
+                              )}
+                            </td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
+                );
+              })()}
+            </CardContent>
+          </Card>
         </div>
       )}
 
@@ -2247,16 +2643,28 @@ function ChitFundContent() {
                     {/* 2. Cycle Month & Year */}
                     <div className="space-y-1.5">
                       <label className="text-xs font-semibold uppercase tracking-wider text-muted-foreground">
-                        Cycle Month & Year (YYYY-MM) *
+                        Cycle Month & Year *
                       </label>
-                      <input
-                        type="text"
-                        placeholder="e.g. 2026-10"
+                      <Select
                         value={collectionPeriod}
-                        onChange={(e) => setCollectionPeriod(e.target.value)}
-                        className="flex h-10 w-full rounded-lg border border-input bg-background px-3 py-2 text-sm font-mono focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
-                        required
-                      />
+                        onValueChange={(val) => {
+                          setCollectionPeriod(val);
+                          if (collectionMemberId) {
+                            handleSelectMemberForCollection(collectionMemberId, val);
+                          }
+                        }}
+                      >
+                        <SelectTrigger className="h-10 w-full text-sm font-mono">
+                          <SelectValue placeholder="Select monthly cycle" />
+                        </SelectTrigger>
+                        <SelectContent>
+                          {availableCyclePeriods.map((cyc) => (
+                            <SelectItem key={cyc} value={cyc} className="font-mono text-xs">
+                              {formatCyclePillLabel(cyc)} ({cyc})
+                            </SelectItem>
+                          ))}
+                        </SelectContent>
+                      </Select>
                     </div>
 
                     {/* 3. Member Dropdown (Filtered to unpaid) */}
@@ -2397,7 +2805,8 @@ function ChitFundContent() {
                       </label>
                       <DatePicker
                         value={collectionDate}
-                        onChange={setCollectionDate}
+                        onChange={(d) => setCollectionDate(d || formatDateToInput(new Date()))}
+                        allowClear={false}
                       />
                     </div>
 
@@ -2480,6 +2889,203 @@ function ChitFundContent() {
                   </Button>
                 </>
               )}
+            </DialogFooter>
+          </form>
+        </DialogContent>
+      </Dialog>
+
+      {/* ========================================================== */}
+      {/* MODAL 3B: EDIT COLLECTION */}
+      {/* ========================================================== */}
+      <Dialog
+        open={Boolean(showEditCollectionModal && editingCollection)}
+        onOpenChange={(open) => {
+          if (!open) {
+            setShowEditCollectionModal(false);
+            setEditingCollection(null);
+          }
+        }}
+      >
+        <DialogContent className="max-w-lg max-h-[92vh] overflow-y-auto">
+          <DialogHeader>
+            <DialogTitle className="text-base font-bold flex items-center gap-2">
+              <Pencil className="h-4 w-4 text-primary" />
+              <span>Edit Member Contribution</span>
+            </DialogTitle>
+            <DialogDescription className="text-xs">
+              Update amount, payment method, date, or cycle period. Bank reserves and cycle reconciliation recalculate automatically.
+            </DialogDescription>
+          </DialogHeader>
+          <form onSubmit={handleUpdateCollection} className="space-y-4 pt-2">
+            <div className="space-y-4">
+              <div className="p-3 rounded-lg bg-muted/40 border border-border flex items-center justify-between text-xs">
+                <span className="text-muted-foreground font-medium">Member:</span>
+                <span className="font-bold text-foreground">
+                  {editingCollection?.memberName ||
+                    members.find((m) => m.id === editingCollection?.memberId)?.name ||
+                    'Member'}
+                </span>
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <div className="space-y-1.5">
+                  <label className="text-xs font-semibold uppercase tracking-wider text-muted-foreground">
+                    Cycle Month &amp; Year *
+                  </label>
+                  <Select value={collectionPeriod} onValueChange={setCollectionPeriod}>
+                    <SelectTrigger className="h-10 w-full text-sm font-mono">
+                      <SelectValue />
+                    </SelectTrigger>
+                    <SelectContent>
+                      {availableCyclePeriods.map((cyc) => (
+                        <SelectItem key={cyc} value={cyc} className="font-mono text-xs">
+                          {formatCyclePillLabel(cyc)} ({cyc})
+                        </SelectItem>
+                      ))}
+                    </SelectContent>
+                  </Select>
+                </div>
+
+                <div className="space-y-1.5">
+                  <label className="text-xs font-semibold uppercase tracking-wider text-muted-foreground">
+                    Collection Date *
+                  </label>
+                  <DatePicker
+                    value={collectionDate}
+                    onChange={(d) => setCollectionDate(d || formatDateToInput(new Date()))}
+                    allowClear={false}
+                  />
+                </div>
+              </div>
+
+              <div className="space-y-1.5">
+                <label className="text-xs font-semibold uppercase tracking-wider text-muted-foreground">
+                  Payment Method *
+                </label>
+                <div className="grid grid-cols-2 gap-2">
+                  <button
+                    type="button"
+                    onClick={() => setCollectionPaymentMethod('cash_in_hand')}
+                    className={`flex items-center justify-center gap-1.5 p-2.5 rounded-lg border text-xs font-semibold transition-all ${
+                      collectionPaymentMethod === 'cash_in_hand'
+                        ? 'border-emerald-500 bg-emerald-500/15 text-emerald-400 shadow-sm'
+                        : 'border-border bg-card text-muted-foreground hover:bg-muted/40'
+                    }`}
+                  >
+                    <Coins className="h-3.5 w-3.5" />
+                    Cash in Hand
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setCollectionPaymentMethod('upi');
+                      if (!collectionBankAccountId) {
+                        const designated = bankAccounts.find((a) => a.isChitFundAccount);
+                        setCollectionBankAccountId(designated?.id || bankAccounts[0]?.id || '');
+                      }
+                    }}
+                    className={`flex items-center justify-center gap-1.5 p-2.5 rounded-lg border text-xs font-semibold transition-all ${
+                      collectionPaymentMethod === 'upi'
+                        ? 'border-indigo-500 bg-indigo-500/15 text-indigo-400 shadow-sm'
+                        : 'border-border bg-card text-muted-foreground hover:bg-muted/40'
+                    }`}
+                  >
+                    <ArrowDownLeft className="h-3.5 w-3.5" />
+                    UPI / Bank
+                  </button>
+                </div>
+              </div>
+
+              {collectionPaymentMethod === 'upi' && (
+                <div className="space-y-1.5">
+                  <label className="text-xs font-semibold uppercase tracking-wider text-muted-foreground">
+                    Receiving Bank Account *
+                  </label>
+                  <Select
+                    value={collectionBankAccountId || undefined}
+                    onValueChange={setCollectionBankAccountId}
+                  >
+                    <SelectTrigger className="h-10 w-full text-sm">
+                      <SelectValue placeholder="-- Select Bank Account --" />
+                    </SelectTrigger>
+                    <SelectContent>
+                      {bankAccounts.map((acc) => (
+                        <SelectItem key={acc.id} value={acc.id}>
+                          {acc.accountName} {acc.isChitFundAccount ? '(Chit Fund Account)' : ''}
+                        </SelectItem>
+                      ))}
+                    </SelectContent>
+                  </Select>
+                </div>
+              )}
+
+              <div className="space-y-1.5">
+                <label className="text-xs font-semibold uppercase tracking-wider text-muted-foreground">
+                  Amount Received *
+                </label>
+                <input
+                  type="number"
+                  step="0.01"
+                  value={collectionActualAmount}
+                  onChange={(e) => setCollectionActualAmount(e.target.value)}
+                  className="flex h-10 w-full rounded-lg border border-input bg-background px-3 py-2 text-sm font-mono font-bold text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                  required
+                />
+              </div>
+
+              <div className="p-3 rounded-lg border border-border/80 bg-muted/30 flex items-start gap-3">
+                <input
+                  type="checkbox"
+                  id="editColAlreadyPaid"
+                  checked={collectionIsAlreadyPaid}
+                  onChange={(e) => setCollectionIsAlreadyPaid(e.target.checked)}
+                  className="mt-0.5 rounded border-input text-emerald-600 focus:ring-emerald-500 h-4 w-4"
+                />
+                <label htmlFor="editColAlreadyPaid" className="text-xs font-semibold text-foreground cursor-pointer select-none">
+                  Already Paid / Historical (do not adjust bank balance)
+                </label>
+              </div>
+
+              <div className="grid grid-cols-2 gap-3">
+                <div className="space-y-1.5">
+                  <label className="text-xs font-semibold uppercase tracking-wider text-muted-foreground">
+                    Reference (Optional)
+                  </label>
+                  <input
+                    type="text"
+                    value={collectionReference}
+                    onChange={(e) => setCollectionReference(e.target.value)}
+                    className="flex h-10 w-full rounded-lg border border-input bg-background px-3 py-2 text-sm font-mono focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                  />
+                </div>
+                <div className="space-y-1.5">
+                  <label className="text-xs font-semibold uppercase tracking-wider text-muted-foreground">
+                    Notes (Optional)
+                  </label>
+                  <input
+                    type="text"
+                    value={collectionNotes}
+                    onChange={(e) => setCollectionNotes(e.target.value)}
+                    className="flex h-10 w-full rounded-lg border border-input bg-background px-3 py-2 text-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                  />
+                </div>
+              </div>
+            </div>
+
+            <DialogFooter className="pt-4 border-t border-border mt-2">
+              <Button
+                type="button"
+                variant="outline"
+                onClick={() => {
+                  setShowEditCollectionModal(false);
+                  setEditingCollection(null);
+                }}
+              >
+                Cancel
+              </Button>
+              <Button type="submit" isLoading={submitting}>
+                Save Changes
+              </Button>
             </DialogFooter>
           </form>
         </DialogContent>
@@ -2603,7 +3209,8 @@ function ChitFundContent() {
                     </label>
                     <DatePicker
                       value={payoutDate}
-                      onChange={setPayoutDate}
+                      onChange={(d) => setPayoutDate(d || formatDateToInput(new Date()))}
+                      allowClear={false}
                     />
                   </div>
                 </div>
@@ -2862,7 +3469,8 @@ function ChitFundContent() {
                 </label>
                 <DatePicker
                   value={adjustmentDate}
-                  onChange={setAdjustmentDate}
+                  onChange={(d) => setAdjustmentDate(d || formatDateToInput(new Date()))}
+                  allowClear={false}
                 />
               </div>
 
@@ -2890,6 +3498,18 @@ function ChitFundContent() {
           </form>
         </DialogContent>
       </Dialog>
+
+      <ChitFundBulkCollectionDialog
+        open={showBulkCollectionModal}
+        onOpenChange={setShowBulkCollectionModal}
+        fund={fund}
+        members={members}
+        collections={collections}
+        bankAccounts={bankAccounts}
+        availableCyclePeriods={availableCyclePeriods}
+        initialPeriod={bulkCollectionInitialPeriod}
+        onSuccess={loadChitFundData}
+      />
     </div>
   );
 }

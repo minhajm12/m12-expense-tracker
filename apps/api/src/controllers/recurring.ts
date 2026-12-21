@@ -16,6 +16,7 @@ import {
   toCents,
   fromCents,
   safeSubtract,
+  parseDateInput,
 } from '@finora/shared';
 import { AppError } from '../utils/api-response';
 import {
@@ -146,7 +147,7 @@ export const createRecurringRule = async (
       creditCardId: validatedData.creditCardId
         ? new mongoose.Types.ObjectId(validatedData.creditCardId)
         : undefined,
-      nextExecutionDate: new Date(validatedData.nextExecutionDate),
+      nextExecutionDate: parseDateInput(validatedData.nextExecutionDate),
       notes: validatedData.notes,
       isActive: validatedData.isActive ?? true,
       status: (validatedData as any).status ?? 'active',
@@ -205,7 +206,7 @@ export const updateRecurringRule = async (
         : null;
     }
     if (validatedData.nextExecutionDate !== undefined) {
-      updateFields.nextExecutionDate = new Date(validatedData.nextExecutionDate);
+      updateFields.nextExecutionDate = parseDateInput(validatedData.nextExecutionDate);
     }
     if (validatedData.notes !== undefined) updateFields.notes = validatedData.notes;
     if (validatedData.isActive !== undefined) updateFields.isActive = validatedData.isActive;

@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useState, useEffect, useCallback } from 'react';
+import React, { useState, useEffect, useCallback, useRef } from 'react';
 import Link from 'next/link';
 import {
   TransactionType,
@@ -156,16 +156,24 @@ export function RecordTransactionModal({
     }
   }, []);
 
+  const wasOpenRef = useRef(false);
+
+  // Reset date & fetch dependencies ONLY on open transition (false -> true) so user-selected dates
+  // are never overwritten when Type, Category, Refund Search, or async Account state updates.
   useEffect(() => {
-    if (isOpen) {
+    if (isOpen && !wasOpenRef.current) {
       setTxDate(formatDateToInput(new Date()));
       setIsPastRecorded(false);
       fetchDependencies();
-      if (txType === TransactionType.INCOME && txCategory === 'Refunds received') {
-        fetchRefundableCandidates(candidateSearch);
-      }
     }
-  }, [isOpen, txType, txCategory, candidateSearch, fetchDependencies, fetchRefundableCandidates]);
+    wasOpenRef.current = isOpen;
+  }, [isOpen, fetchDependencies]);
+
+  useEffect(() => {
+    if (isOpen && txType === TransactionType.INCOME && txCategory === 'Refunds received') {
+      fetchRefundableCandidates(candidateSearch);
+    }
+  }, [isOpen, txType, txCategory, candidateSearch, fetchRefundableCandidates]);
 
   // Handle escape key
   useEffect(() => {
@@ -424,6 +432,7 @@ export function RecordTransactionModal({
                 <DatePicker
                   value={txDate}
                   onChange={(d) => setTxDate(d || formatDateToInput(new Date()))}
+                  allowClear={false}
                   className="h-10 text-sm"
                 />
               </div>

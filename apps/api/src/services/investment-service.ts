@@ -16,6 +16,7 @@ import {
   safeAdd,
   toCents,
   fromCents,
+  parseDateInput,
 } from '@finora/shared';
 import { AppError } from '../utils/api-response';
 import {
@@ -423,7 +424,7 @@ export async function recordInvestmentPayment(params: {
     }
   }
 
-  const effectiveDate = paymentDate ? new Date(paymentDate) : new Date();
+  const effectiveDate = paymentDate ? parseDateInput(paymentDate) : new Date();
 
   const isUntracked = paymentMethod === PaymentMethod.CASH && cashSource === 'untracked_cash';
   const effectiveTags = ['investment', investment.category?.toLowerCase() || 'chit'];
@@ -655,7 +656,7 @@ export async function markExternalChitAsWon(params: {
     throw new AppError('Receiving bank account is required for bank payout', 400, 'MISSING_ACCOUNT');
   }
 
-  const effectiveWinningDate = new Date(winningDate);
+  const effectiveWinningDate = parseDateInput(winningDate);
   let payoutTransaction: any = undefined;
 
   // Only create an inflow Transaction and adjust balances if this is NOT a historical payout

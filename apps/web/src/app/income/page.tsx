@@ -41,6 +41,7 @@ import {
   Pie,
 } from 'recharts';
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription } from '@/components/ui/dialog';
+import { FlowAnalyticsSection } from '@/components/analytics/flow-analytics-section';
 
 const INCOME_CHART_COLORS = [
   '#05A100',
@@ -228,12 +229,6 @@ export default function IncomePage() {
       setSavingCategories(false);
     }
   };
-
-  useEffect(() => {
-    fetchIncomeReport();
-  }, [selectedMonth]);
-
-  useDataSync(fetchIncomeReport, ['transactions', 'accounts']);
 
   // Filtered transactions if a category is selected
   const displayedTransactions: IncomeTxItem[] = useMemo(() => {
@@ -590,6 +585,9 @@ export default function IncomePage() {
           </CardContent>
         </Card>
       </div>
+
+      {/* Advanced Income Trend Analytics (after existing graphs) */}
+      <FlowAnalyticsSection type="income" defaultMonth={selectedMonth} />
 
       {/* Income Source Details Breakdown */}
       <Card className="shadow-sm border-border bg-card min-w-0">

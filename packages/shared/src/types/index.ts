@@ -544,6 +544,65 @@ export interface ChitFundSummary {
   };
 }
 
+export type ChitMemberCyclePaymentStatus = 'pending' | 'partial' | 'completed' | 'overpaid';
+
+export interface ChitReconciliationPaymentDetail {
+  id: string;
+  amount: number;
+  paymentMethod: string;
+  collectionDate: string;
+  collectionPeriod: string;
+  receivingBankAccountId?: string;
+  receivingAccountName?: string;
+  isAlreadyPaid?: boolean;
+  isSeparation?: boolean;
+  reference?: string;
+  notes?: string;
+  status: string;
+}
+
+export interface ChitMemberReconciliationRow {
+  memberId: string;
+  memberName: string;
+  phone?: string;
+  numberOfChits: number;
+  expected: number;
+  received: number;
+  outstanding: number;
+  overpaidAmount: number;
+  status: ChitMemberCyclePaymentStatus;
+  cashPaid: number;
+  upiPaid: number;
+  paymentsCount: number;
+  payments: ChitReconciliationPaymentDetail[];
+}
+
+export interface ChitReconciliationCycleSummary {
+  period: string;
+  totalMembers: number;
+  totalExpected: number;
+  totalCollected: number;
+  totalOutstanding: number;
+  totalCash: number;
+  totalUpi: number;
+  fullyPaidCount: number;
+  partialCount: number;
+  pendingCount: number;
+  overpaidCount: number;
+}
+
+export interface BulkChitCollectionResponse {
+  alreadyProcessed: boolean;
+  batchId: string;
+  collectionPeriod: string;
+  recordedCount: number;
+  totalAmountCollected: number;
+  totalCashCollected: number;
+  totalUpiCollected: number;
+  affectedAccountIds: string[];
+  collections: ChitFundCollection[];
+}
+
 export type ResetTransactionType =
   | 'income'
   | 'expense'
@@ -1421,6 +1480,84 @@ export interface NotificationListResponse {
   limit: number;
   totalPages: number;
   hasMore: boolean;
+}
+
+// ==========================================
+// Advanced Time-Series Analytics Types
+// ==========================================
+
+export type AnalyticsTimeMode = 'year' | 'month' | 'all' | 'custom';
+export type AnalyticsGranularity = 'day' | 'week' | 'month' | 'year';
+
+export interface AnalyticsCategoryMeta {
+  id: string;
+  name: string;
+  color: string;
+  icon?: string;
+  isEnabled: boolean;
+  total: number;
+  gross?: number;
+  refunds?: number;
+  transactionCount: number;
+  percentage: number;
+}
+
+export interface AnalyticsSeriesPoint {
+  key: string;
+  label: string;
+  total: number;
+  gross?: number;
+  refunds?: number;
+  activeTotal?: number;
+  allIncoming?: number;
+  comparisonTotal?: number;
+  transactionCount: number;
+  categories: Record<string, number>;
+}
+
+export interface AnalyticsTrendSummary {
+  total: number;
+  gross: number;
+  refunds: number;
+  unlinkedRefunds: number;
+  activeTotal?: number;
+  allIncoming?: number;
+  averagePerMonth: number | null;
+  averagePerBucket: number;
+  highestBucket: { key: string; label: string; amount: number } | null;
+  highestCategory: { id: string; name: string; amount: number } | null;
+  transactionCount: number;
+  monthCount: number;
+  comparisonTotal?: number;
+  comparisonDifference?: number;
+  comparisonPercentage?: number | null;
+}
+
+export interface TrendAnalyticsResponse {
+  type: 'income' | 'expense';
+  mode: AnalyticsTimeMode;
+  granularity: AnalyticsGranularity;
+  year?: number;
+  month?: string;
+  compareYear?: number | null;
+  startDate: string;
+  endDate: string;
+  rangeLabel: string;
+  selectedCategory: { id: string; name: string } | null;
+  availableYears: number[];
+  categories: AnalyticsCategoryMeta[];
+  allCategoryOptions: Array<{
+    id: string;
+    name: string;
+    color: string;
+    isEnabled: boolean;
+    hasData: boolean;
+  }>;
+  topCategoryIds: string[];
+  totalCategoriesWithData: number;
+  shownCategoriesCount: number;
+  series: AnalyticsSeriesPoint[];
+  summary: AnalyticsTrendSummary;
 }
 
 

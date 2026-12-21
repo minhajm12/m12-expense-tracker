@@ -1,6 +1,7 @@
 'use client';
 
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
+import { formatDateToInput } from '@finora/shared';
 import {
   TodoList,
   TodoTask,
@@ -78,14 +79,16 @@ export function TodoTaskDialog({
   const [error, setError] = useState<string | null>(null);
   const [isSubmitting, setIsSubmitting] = useState(false);
 
+  const wasOpenRef = useRef(false);
+
   useEffect(() => {
-    if (open) {
+    if (open && !wasOpenRef.current) {
       if (task) {
         setTitle(task.title);
         setDescription(task.description || '');
         setListId(task.listId);
         setPriority(task.priority || 'none');
-        setDueDate(task.dueDate ? task.dueDate.split('T')[0] : '');
+        setDueDate(task.dueDate ? formatDateToInput(task.dueDate) : '');
         setRecurrence(task.recurrence || 'none');
         setRecurrenceDays(task.recurrenceDays || [1, 2, 3, 4, 5]);
       } else {
@@ -99,6 +102,7 @@ export function TodoTaskDialog({
       }
       setError(null);
     }
+    wasOpenRef.current = open;
   }, [open, task, defaultListId, lists]);
 
   const toggleWeekday = (day: number) => {

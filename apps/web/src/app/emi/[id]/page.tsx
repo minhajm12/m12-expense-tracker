@@ -51,6 +51,7 @@ import {
 } from 'lucide-react';
 import {
   formatCurrency,
+  formatDateToInput,
   PaymentMethod,
   PaymentChannel,
   EmiStatus,
@@ -363,8 +364,8 @@ export default function EmiDetailPage() {
   const openEditEmiModal = () => {
     if (!emi) return;
     setEditMonthlyAmount(emi.monthlyAmount.toString());
-    setEditNextEmiDate(emi.nextEmiDate ? emi.nextEmiDate.split('T')[0] : '');
-    setEditEndDate(emi.endDate.split('T')[0]);
+    setEditNextEmiDate(emi.nextEmiDate ? formatDateToInput(emi.nextEmiDate) : '');
+    setEditEndDate(formatDateToInput(emi.endDate));
     setEditNotes(emi.notes || '');
     setEditPaymentMethod(emi.paymentMethod || PaymentMethod.UPI);
     setEditAccountId(emi.accountId || (accounts.length > 0 ? accounts[0].id : ''));

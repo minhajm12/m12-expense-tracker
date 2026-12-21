@@ -16,6 +16,8 @@ import {
   createChitFundMemberSchema,
   updateChitFundMemberSchema,
   createChitFundCollectionSchema,
+  updateChitFundCollectionSchema,
+  bulkChitFundCollectionSchema,
   createChitFundPayoutSchema,
   updateChitFundPayoutSchema,
   createChitFundAdjustmentSchema,
@@ -30,6 +32,7 @@ import {
   safeAdd,
   safeSubtract,
   safeMultiply,
+  parseDateInput,
   TransactionType,
   TransactionStatus,
   PaymentMethod,
@@ -37,6 +40,12 @@ import {
 } from '@finora/shared';
 import { recalculateAccountBalance, calculateChitFundsHeldInBank, calculateChitCashInHand } from '../services/financial';
 import { safeResolveNotificationsBySource } from '../services/notification';
+import {
+  computeChitCycleReconciliation,
+  isChitCashPayment,
+  normalizeCyclePeriod,
+  syncMemberCycleCollectionStatuses,
+} from '../services/chit-reconciliation';
 
 /**
  * Ensures a ChitFundCycle document exists for the given period.
@@ -234,40 +243,23 @@ export const getChitFundSummary = async (req: Request, res: Response): Promise<v
     ? safeSubtract(chitFundsHeldInBank, designatedAccountBalance)
     : 0;
 
-  // Cycle payment breakdown for requested period (Phase 3)
-  const periodCash = periodCollections.filter((c) => isCashPayment(c)).reduce((s, c) => s + c.actualAmountReceived, 0);
-  const periodUpi = periodCollections.filter((c) => !isCashPayment(c)).reduce((s, c) => s + c.actualAmountReceived, 0);
-
-  let fullyPaidCount = 0;
-  let partialCount = 0;
-  let unpaidCount = 0;
-
-  for (const m of members) {
-    const mCols = periodCollections.filter(
-      (c) =>
-        c.memberId.toString() === m._id.toString() ||
-        (c.memberId as any)?._id?.toString() === m._id.toString()
-    );
-    const mPaid = mCols.reduce((s, c) => s + c.actualAmountReceived, 0);
-    const mDue = m.totalExpectedPerPeriod;
-    if (mPaid >= mDue) {
-      fullyPaidCount++;
-    } else if (mPaid > 0) {
-      partialCount++;
-    } else {
-      unpaidCount++;
-    }
-  }
+  // Cycle payment breakdown for requested period using single authoritative calculation
+  const reconResult = computeChitCycleReconciliation({
+    members,
+    collections: periodCollections,
+    cyclePeriod: period,
+    defaultExpectedPerPeriod: fund.defaultContributionPerChit || 5000,
+  });
 
   const cyclePaymentBreakdown = {
-    totalExpected: expectedCollectionPerPeriod,
-    totalCollected: actualCollectionForPeriod,
-    remainingDue: outstandingForPeriod,
-    totalCash: periodCash,
-    totalUpi: periodUpi,
-    fullyPaidCount,
-    partialCount,
-    unpaidCount,
+    totalExpected: reconResult.summary.totalExpected,
+    totalCollected: reconResult.summary.totalCollected,
+    remainingDue: reconResult.summary.totalOutstanding,
+    totalCash: reconResult.summary.totalCash,
+    totalUpi: reconResult.summary.totalUpi,
+    fullyPaidCount: reconResult.summary.fullyPaidCount,
+    partialCount: reconResult.summary.partialCount,
+    unpaidCount: reconResult.summary.pendingCount,
   };
 
   // Winner status for requested period
@@ -347,10 +339,10 @@ export const createMember = async (req: Request, res: Response): Promise<void> =
     totalExpectedPerPeriod,
     phone: validated.phone,
     email: validated.email,
-    startDate: validated.startDate ? new Date(validated.startDate) : new Date(),
+    startDate: validated.startDate ? parseDateInput(validated.startDate) : new Date(),
     status: 'active',
     hasPreviouslyWon: validated.hasPreviouslyWon || false,
-    previousWinDate: validated.previousWinDate ? new Date(validated.previousWinDate) : undefined,
+    previousWinDate: validated.previousWinDate ? parseDateInput(validated.previousWinDate) : undefined,
     previousWinCycle: validated.previousWinCycle || undefined,
     previousWinNotes: validated.previousWinNotes || undefined,
     notes: validated.notes,
@@ -392,7 +384,7 @@ export const updateMember = async (req: Request, res: Response): Promise<void> =
     member.hasPreviouslyWon = validated.hasPreviouslyWon;
     if (validated.hasPreviouslyWon) {
       if (validated.previousWinDate !== undefined) {
-        member.previousWinDate = validated.previousWinDate ? new Date(validated.previousWinDate) : undefined;
+        member.previousWinDate = validated.previousWinDate ? parseDateInput(validated.previousWinDate) : undefined;
       }
       if (validated.previousWinCycle !== undefined) member.previousWinCycle = validated.previousWinCycle;
       if (validated.previousWinNotes !== undefined) member.previousWinNotes = validated.previousWinNotes;
@@ -540,15 +532,16 @@ export const recordCollection = async (req: Request, res: Response): Promise<voi
     (validated.paymentMethod === 'cash' && !validated.receivingBankAccountId);
   const isSelfPay = validated.paymentMethod === 'self_pay';
   const isAlreadyPaid = validated.isAlreadyPaid === true;
+  const normalizedPeriod = normalizeCyclePeriod(validated.collectionPeriod);
 
   // Calculate existing payments for this member & cycle to determine completion status
   const existingMemberCollections = await ChitFundCollection.find({
     userId,
     chitFundId: fund._id,
     memberId: member._id,
-    collectionPeriod: validated.collectionPeriod,
+    collectionPeriod: normalizedPeriod,
   });
-  const alreadyPaid = existingMemberCollections.reduce((sum, c) => sum + (c.actualAmountReceived || 0), 0);
+  const alreadyPaid = existingMemberCollections.reduce((sum, c) => safeAdd(sum, c.actualAmountReceived || 0), 0);
 
   const effectiveExpectedAmount =
     validated.expectedAmount ??
@@ -558,7 +551,7 @@ export const recordCollection = async (req: Request, res: Response): Promise<voi
   if (alreadyPaid >= effectiveExpectedAmount) {
     sendError(
       res,
-      `Member ${member.name} has already contributed the full expected amount of ₹${effectiveExpectedAmount.toLocaleString()} for cycle ${validated.collectionPeriod}.`,
+      `Member ${member.name} has already contributed the full expected amount of ₹${effectiveExpectedAmount.toLocaleString()} for cycle ${normalizedPeriod}.`,
       400,
       'CONTRIBUTION_ALREADY_COMPLETED'
     );
@@ -612,18 +605,29 @@ export const recordCollection = async (req: Request, res: Response): Promise<voi
     userId,
     chitFundId: fund._id,
     memberId: member._id,
-    collectionPeriod: validated.collectionPeriod,
+    collectionPeriod: normalizedPeriod,
     chitsCovered: 1, // Priority 8: 1 chit per member
     expectedAmount: effectiveExpectedAmount,
     actualAmountReceived: validated.actualAmountReceived,
     isSeparation: false,
     isAlreadyPaid,
-    collectionDate: new Date(validated.collectionDate),
-    receivingBankAccountId: bankAccount ? bankAccount._id : (fund.designatedBankAccountId || undefined),
+    collectionDate: parseDateInput(validated.collectionDate),
+    // Never store a bank account reference on physical Cash in Hand records
+    receivingBankAccountId: isCash
+      ? undefined
+      : (bankAccount ? bankAccount._id : (fund.designatedBankAccountId || undefined)),
     paymentMethod: validated.paymentMethod,
     reference: validated.reference,
     notes: validated.notes,
     status,
+  });
+
+  await syncMemberCycleCollectionStatuses({
+    userId,
+    chitFundId: fund._id,
+    memberId: member._id,
+    collectionPeriod: normalizedPeriod,
+    expectedAmount: member.totalExpectedPerPeriod || effectiveExpectedAmount,
   });
 
   // If receiving account was selected, NOT already paid, and NOT Cash in Hand, recalculate balance
@@ -633,9 +637,461 @@ export const recordCollection = async (req: Request, res: Response): Promise<voi
   }
 
   // Ensure cycle exists for this period
-  await ensureCycle(userId, fund._id, validated.collectionPeriod);
+  await ensureCycle(userId, fund._id, normalizedPeriod);
 
   sendSuccess(res, collection.toJSON(), 'Chit fund collection recorded successfully', 201);
+};
+
+const inFlightBulkCollectionLocks = new Map<string, Promise<any>>();
+let chitCollectionIndexesReady = false;
+
+export const recordBulkCollections = async (req: Request, res: Response): Promise<void> => {
+  const userId = req.user!._id;
+  const { id } = req.params;
+  const validated = bulkChitFundCollectionSchema.parse(req.body);
+  const batchId = validated.idempotencyKey.trim();
+  const lockKey = `${userId.toString()}:${batchId}`;
+
+  // Serialize concurrent duplicate submissions sharing the same idempotencyKey
+  const existingLock = inFlightBulkCollectionLocks.get(lockKey);
+  if (existingLock) {
+    try {
+      await existingLock;
+    } catch {
+      // Previous failed attempt rolled back; proceed cleanly
+    }
+  }
+
+  const runBatch = async () => {
+    if (!chitCollectionIndexesReady) {
+      try {
+        await ChitFundCollection.init();
+        chitCollectionIndexesReady = true;
+      } catch {
+        // Ignore transient init errors cleanly
+      }
+    }
+
+    const fund = await ChitFund.findOne({ _id: id, userId });
+    if (!fund) {
+      sendError(res, 'Chit fund not found', 404, 'CHIT_FUND_NOT_FOUND');
+      return;
+    }
+
+    const normalizedPeriod = normalizeCyclePeriod(validated.collectionPeriod);
+
+    // 1. Idempotency check BEFORE any writes
+    const priorBatchDocs = await ChitFundCollection.find({
+      userId,
+      chitFundId: fund._id,
+      batchId,
+    });
+    if (priorBatchDocs.length > 0) {
+      let totalCash = 0;
+      let totalUpi = 0;
+      for (const doc of priorBatchDocs) {
+        if (isChitCashPayment(doc)) totalCash = safeAdd(totalCash, doc.actualAmountReceived);
+        else totalUpi = safeAdd(totalUpi, doc.actualAmountReceived);
+      }
+      sendSuccess(
+        res,
+        {
+          alreadyProcessed: true,
+          batchId,
+          collectionPeriod: normalizedPeriod,
+          recordedCount: priorBatchDocs.length,
+          totalAmountCollected: safeAdd(totalCash, totalUpi),
+          totalCashCollected: totalCash,
+          totalUpiCollected: totalUpi,
+          affectedAccountIds: Array.from(
+            new Set(priorBatchDocs.map((d) => d.receivingBankAccountId?.toString()).filter(Boolean) as string[])
+          ),
+          collections: priorBatchDocs.map((d) => d.toJSON()),
+        },
+        'Batch payment already recorded',
+        200
+      );
+      return;
+    }
+
+    // 2. Reject duplicate memberIds inside the same batch upfront
+    const seenMembers = new Set<string>();
+    for (const item of validated.items) {
+      if (seenMembers.has(item.memberId)) {
+        sendError(
+          res,
+          'Duplicate member detected in bulk submission. Each member may appear only once per batch.',
+          400,
+          'DUPLICATE_MEMBER_IN_BATCH'
+        );
+        return;
+      }
+      seenMembers.add(item.memberId);
+    }
+
+    const memberObjIds = validated.items
+      .filter((i) => mongoose.Types.ObjectId.isValid(i.memberId))
+      .map((i) => new mongoose.Types.ObjectId(i.memberId));
+
+    if (memberObjIds.length !== validated.items.length) {
+      sendError(res, 'One or more member IDs are invalid.', 400, 'INVALID_MEMBER_ID');
+      return;
+    }
+
+    // 3. Load all referenced members, existing period collections, and user bank accounts in parallel
+    const [members, existingPeriodCollections, userBankAccounts] = await Promise.all([
+      ChitFundMember.find({
+        _id: { $in: memberObjIds },
+        chitFundId: fund._id,
+        userId,
+      }),
+      ChitFundCollection.find({
+        userId,
+        chitFundId: fund._id,
+        memberId: { $in: memberObjIds },
+        collectionPeriod: normalizedPeriod,
+      }),
+      BankAccount.find({ userId, isArchived: false }),
+    ]);
+
+    const memberMap = new Map(members.map((m) => [m._id.toString(), m]));
+    const bankAccountMap = new Map(userBankAccounts.map((a) => [a._id.toString(), a]));
+
+    const alreadyPaidByMember = new Map<string, number>();
+    for (const col of existingPeriodCollections) {
+      const mId = col.memberId.toString();
+      alreadyPaidByMember.set(mId, safeAdd(alreadyPaidByMember.get(mId) || 0, col.actualAmountReceived || 0));
+    }
+
+    // Resolve default UPI bank account fallback once
+    const defaultDesignatedAccount =
+      (validated.defaultReceivingBankAccountId && bankAccountMap.get(validated.defaultReceivingBankAccountId)) ||
+      (fund.designatedBankAccountId && bankAccountMap.get(fund.designatedBankAccountId.toString())) ||
+      userBankAccounts.find((a) => a.isChitFundAccount) ||
+      userBankAccounts[0] ||
+      null;
+
+    if (
+      validated.defaultReceivingBankAccountId &&
+      !bankAccountMap.has(validated.defaultReceivingBankAccountId) &&
+      !validated.isAlreadyPaid
+    ) {
+      sendError(res, 'Default receiving bank account not found or is archived', 404, 'ACCOUNT_NOT_FOUND');
+      return;
+    }
+
+    // 4. All-or-nothing upfront validation across EVERY entry before any insert
+    const parsedCollectionDate = parseDateInput(validated.collectionDate);
+    if (isNaN(parsedCollectionDate.getTime())) {
+      sendError(res, 'Invalid collection date provided', 400, 'INVALID_DATE');
+      return;
+    }
+
+    const docsToInsert: Array<Record<string, any>> = [];
+    const affectedAccountIds = new Set<string>();
+    const siblingSyncQueue: Array<{ memberId: mongoose.Types.ObjectId; expectedAmount: number }> = [];
+    let totalCashCollected = 0;
+    let totalUpiCollected = 0;
+
+    for (const item of validated.items) {
+      const member = memberMap.get(item.memberId);
+      if (!member) {
+        sendError(res, `Member ${item.memberId} not found in this Chit Fund`, 404, 'MEMBER_NOT_FOUND');
+        return;
+      }
+      if (member.status !== 'active') {
+        sendError(res, `Member ${member.name} is not active and cannot record new contributions`, 400, 'MEMBER_INACTIVE');
+        return;
+      }
+
+      const method = (item.paymentMethod || validated.defaultPaymentMethod || 'upi').trim();
+      if (method === 'self_pay') {
+        sendError(
+          res,
+          'Self Pay is deprecated and no longer supported. Please use UPI or Cash in Hand.',
+          400,
+          'SELF_PAY_DEPRECATED'
+        );
+        return;
+      }
+      if (!['upi', 'cash_in_hand', 'cash'].includes(method)) {
+        sendError(res, `Unsupported payment method "${method}" for ${member.name}`, 400, 'INVALID_PAYMENT_METHOD');
+        return;
+      }
+
+      const isAlreadyPaid = item.isAlreadyPaid !== undefined ? item.isAlreadyPaid : validated.isAlreadyPaid;
+      const isCash =
+        method === 'cash_in_hand' ||
+        (method === 'cash' && !item.receivingBankAccountId && !validated.defaultReceivingBankAccountId);
+
+      let targetBankAccountId: mongoose.Types.ObjectId | undefined;
+      if (!isCash) {
+        if (item.receivingBankAccountId) {
+          const explicitAcc = bankAccountMap.get(item.receivingBankAccountId);
+          if (!explicitAcc && !isAlreadyPaid) {
+            sendError(
+              res,
+              `Receiving bank account not found or is archived for ${member.name}`,
+              404,
+              'ACCOUNT_NOT_FOUND'
+            );
+            return;
+          }
+          targetBankAccountId = explicitAcc?._id;
+        } else {
+          targetBankAccountId = defaultDesignatedAccount?._id || fund.designatedBankAccountId;
+        }
+      }
+
+      const alreadyPaid = alreadyPaidByMember.get(item.memberId) || 0;
+      const effectiveExpectedAmount =
+        item.expectedAmount ?? (member.totalExpectedPerPeriod || member.contributionPerChit || 5000);
+
+      if (alreadyPaid >= effectiveExpectedAmount) {
+        sendError(
+          res,
+          `Member ${member.name} has already contributed the full expected amount of ₹${effectiveExpectedAmount.toLocaleString()} for cycle ${normalizedPeriod}. Batch rejected cleanly with no partial writes.`,
+          400,
+          'CONTRIBUTION_ALREADY_COMPLETED'
+        );
+        return;
+      }
+
+      const totalAfter = safeAdd(alreadyPaid, item.actualAmountReceived);
+      const status: 'completed' | 'partial' | 'pending' =
+        totalAfter >= effectiveExpectedAmount ? 'completed' : totalAfter > 0 ? 'partial' : 'pending';
+
+      docsToInsert.push({
+        userId,
+        chitFundId: fund._id,
+        memberId: member._id,
+        collectionPeriod: normalizedPeriod,
+        chitsCovered: 1,
+        expectedAmount: effectiveExpectedAmount,
+        actualAmountReceived: item.actualAmountReceived,
+        isSeparation: false,
+        isAlreadyPaid: Boolean(isAlreadyPaid),
+        collectionDate: parsedCollectionDate,
+        receivingBankAccountId: isCash ? undefined : targetBankAccountId,
+        paymentMethod: method,
+        reference: item.reference,
+        notes: item.notes,
+        batchId,
+        idempotencyKey: batchId,
+        status,
+      });
+
+      if (isCash) {
+        totalCashCollected = safeAdd(totalCashCollected, item.actualAmountReceived);
+      } else {
+        totalUpiCollected = safeAdd(totalUpiCollected, item.actualAmountReceived);
+        if (targetBankAccountId && !isAlreadyPaid) {
+          affectedAccountIds.add(targetBankAccountId.toString());
+        }
+      }
+
+      if (alreadyPaid > 0) {
+        siblingSyncQueue.push({
+          memberId: member._id,
+          expectedAmount: member.totalExpectedPerPeriod || effectiveExpectedAmount,
+        });
+      }
+    }
+
+    // 5. Execute batch write + optimized single recalculation per affected account, with compensating rollback
+    let insertedDocs: any[] = [];
+    try {
+      insertedDocs = await ChitFundCollection.insertMany(docsToInsert, { ordered: true });
+
+      for (const s of siblingSyncQueue) {
+        await syncMemberCycleCollectionStatuses({
+          userId,
+          chitFundId: fund._id,
+          memberId: s.memberId,
+          collectionPeriod: normalizedPeriod,
+          expectedAmount: s.expectedAmount,
+        });
+      }
+
+      await ensureCycle(userId, fund._id, normalizedPeriod);
+
+      for (const accId of affectedAccountIds) {
+        await recalculateAccountBalance(accId, userId);
+      }
+    } catch (err) {
+      // Compensating rollback so failed batch never leaves orphaned partial records or stale bank balance
+      try {
+        await ChitFundCollection.deleteMany({ userId, chitFundId: fund._id, batchId });
+        for (const accId of affectedAccountIds) {
+          await recalculateAccountBalance(accId, userId);
+        }
+      } catch (rollbackErr) {
+        console.error('[ChitFundBulk] Compensating rollback failed:', rollbackErr);
+      }
+      throw err;
+    }
+
+    sendSuccess(
+      res,
+      {
+        alreadyProcessed: false,
+        batchId,
+        collectionPeriod: normalizedPeriod,
+        recordedCount: insertedDocs.length,
+        totalAmountCollected: safeAdd(totalCashCollected, totalUpiCollected),
+        totalCashCollected,
+        totalUpiCollected,
+        affectedAccountIds: Array.from(affectedAccountIds),
+        collections: insertedDocs.map((d) => d.toJSON()),
+      },
+      `Payments successfully recorded for ${insertedDocs.length} member${insertedDocs.length === 1 ? '' : 's'}.`,
+      201
+    );
+  };
+
+  const operation = runBatch();
+  inFlightBulkCollectionLocks.set(lockKey, operation);
+  try {
+    await operation;
+  } finally {
+    if (inFlightBulkCollectionLocks.get(lockKey) === operation) {
+      inFlightBulkCollectionLocks.delete(lockKey);
+    }
+  }
+};
+
+export const updateCollection = async (req: Request, res: Response): Promise<void> => {
+  const userId = req.user!._id;
+  const { id, collectionId } = req.params;
+  const validated = updateChitFundCollectionSchema.parse(req.body);
+
+  const [fund, collection] = await Promise.all([
+    ChitFund.findOne({ _id: id, userId }),
+    ChitFundCollection.findOne({ _id: collectionId, chitFundId: id, userId }),
+  ]);
+
+  if (!fund) {
+    sendError(res, 'Chit fund not found', 404, 'CHIT_FUND_NOT_FOUND');
+    return;
+  }
+  if (!collection) {
+    sendError(res, 'Collection record not found', 404, 'COLLECTION_NOT_FOUND');
+    return;
+  }
+
+  const member = await ChitFundMember.findOne({ _id: collection.memberId, chitFundId: id, userId });
+  const prevPeriod = normalizeCyclePeriod(collection.collectionPeriod);
+  const prevAccountId = collection.receivingBankAccountId?.toString();
+  const prevWasCash = isChitCashPayment(collection);
+  const prevWasAlreadyPaid = collection.isAlreadyPaid === true;
+
+  if (validated.paymentMethod === 'self_pay') {
+    sendError(
+      res,
+      'Self Pay is deprecated and no longer supported. Please use UPI or Cash in Hand.',
+      400,
+      'SELF_PAY_DEPRECATED'
+    );
+    return;
+  }
+
+  const nextPaymentMethod = validated.paymentMethod ?? collection.paymentMethod;
+  const nextIsAlreadyPaid =
+    validated.isAlreadyPaid !== undefined ? validated.isAlreadyPaid : Boolean(collection.isAlreadyPaid);
+  const nextPeriod = validated.collectionPeriod
+    ? normalizeCyclePeriod(validated.collectionPeriod)
+    : prevPeriod;
+  const nextIsCash =
+    nextPaymentMethod === 'cash_in_hand' ||
+    (nextPaymentMethod === 'cash' && !validated.receivingBankAccountId && !collection.receivingBankAccountId);
+
+  let nextBankAccountId: mongoose.Types.ObjectId | undefined = collection.receivingBankAccountId;
+  if (nextIsCash) {
+    nextBankAccountId = undefined;
+  } else if (validated.receivingBankAccountId !== undefined) {
+    if (validated.receivingBankAccountId) {
+      const bankAcc = await BankAccount.findOne({
+        _id: validated.receivingBankAccountId,
+        userId,
+        isArchived: false,
+      });
+      if (!bankAcc && !nextIsAlreadyPaid) {
+        sendError(res, 'Receiving bank account not found or is archived', 404, 'ACCOUNT_NOT_FOUND');
+        return;
+      }
+      nextBankAccountId = bankAcc ? bankAcc._id : new mongoose.Types.ObjectId(validated.receivingBankAccountId);
+    } else {
+      nextBankAccountId = fund.designatedBankAccountId;
+    }
+  } else if (!nextBankAccountId) {
+    const designated = await BankAccount.findOne({ userId, isChitFundAccount: true, isArchived: false });
+    nextBankAccountId = designated?._id || fund.designatedBankAccountId;
+  }
+
+  collection.collectionPeriod = nextPeriod;
+  if (validated.expectedAmount !== undefined) collection.expectedAmount = validated.expectedAmount;
+  if (validated.actualAmountReceived !== undefined) {
+    collection.actualAmountReceived = validated.actualAmountReceived;
+  }
+  collection.isAlreadyPaid = nextIsAlreadyPaid;
+  if (validated.collectionDate !== undefined) {
+    collection.collectionDate = parseDateInput(validated.collectionDate);
+  }
+  collection.paymentMethod = nextPaymentMethod;
+  collection.receivingBankAccountId = nextIsCash ? undefined : nextBankAccountId;
+  if (validated.reference !== undefined) {
+    collection.reference = validated.reference ?? undefined;
+  }
+  if (validated.notes !== undefined) {
+    collection.notes = validated.notes ?? undefined;
+  }
+
+  await collection.save();
+
+  const memberExpected = member?.totalExpectedPerPeriod || collection.expectedAmount || 5000;
+  await syncMemberCycleCollectionStatuses({
+    userId,
+    chitFundId: fund._id,
+    memberId: collection.memberId,
+    collectionPeriod: prevPeriod,
+    expectedAmount: memberExpected,
+  });
+  if (nextPeriod !== prevPeriod) {
+    await syncMemberCycleCollectionStatuses({
+      userId,
+      chitFundId: fund._id,
+      memberId: collection.memberId,
+      collectionPeriod: nextPeriod,
+      expectedAmount: memberExpected,
+    });
+  }
+
+  await ensureCycle(userId, fund._id, nextPeriod);
+
+  // Safely recalculate any affected bank accounts without touching Cash in Hand or Already Paid bank balances
+  const accountsToRecalc = new Set<string>();
+  if (prevAccountId && !prevWasCash && !prevWasAlreadyPaid && !collection.isSeparation) {
+    accountsToRecalc.add(prevAccountId);
+  }
+  if (nextBankAccountId && !nextIsCash && !nextIsAlreadyPaid && !collection.isSeparation) {
+    accountsToRecalc.add(nextBankAccountId.toString());
+  }
+  for (const accId of accountsToRecalc) {
+    await recalculateAccountBalance(accId, userId);
+  }
+
+  const populated = await ChitFundCollection.findById(collection._id)
+    .populate('memberId', 'name numberOfChits')
+    .populate('receivingBankAccountId', 'accountName bankName');
+  const json = (populated || collection).toJSON() as any;
+  if (populated) {
+    const m = populated.memberId as any;
+    const b = populated.receivingBankAccountId as any;
+    json.memberName = m ? m.name : member?.name || 'Member';
+    json.receivingAccountName = b ? b.accountName : undefined;
+  }
+
+  sendSuccess(res, json, 'Chit fund collection updated successfully');
 };
 
 export const deleteCollection = async (req: Request, res: Response): Promise<void> => {
@@ -656,6 +1112,9 @@ export const deleteCollection = async (req: Request, res: Response): Promise<voi
   const wasCash =
     collection.paymentMethod === 'cash_in_hand' ||
     (collection.paymentMethod === 'cash' && !collection.receivingBankAccountId);
+  const memberId = collection.memberId;
+  const collectionPeriod = normalizeCyclePeriod(collection.collectionPeriod);
+  const fallbackExpected = collection.expectedAmount || 5000;
 
   // If linked to Chit Separation transaction, delete it
   if (transactionId) {
@@ -663,6 +1122,16 @@ export const deleteCollection = async (req: Request, res: Response): Promise<voi
   }
 
   await collection.deleteOne();
+
+  // Keep remaining sibling collections' status accurate after removal
+  const member = await ChitFundMember.findOne({ _id: memberId, chitFundId: id, userId }).select('totalExpectedPerPeriod');
+  await syncMemberCycleCollectionStatuses({
+    userId,
+    chitFundId: new mongoose.Types.ObjectId(id),
+    memberId,
+    collectionPeriod,
+    expectedAmount: member?.totalExpectedPerPeriod || fallbackExpected,
+  });
 
   // If source account was involved (Self Pay) and was not already paid, recompute balance
   if (sourceAccountId && !wasAlreadyPaid) {
@@ -786,7 +1255,7 @@ export const recordPayout = async (req: Request, res: Response): Promise<void> =
     cashAmount,
     upiAmount,
     isHistorical,
-    payoutDate: new Date(validated.payoutDate),
+    payoutDate: parseDateInput(validated.payoutDate),
     sourceBankAccountId: sourceAccount ? sourceAccount._id : undefined,
     reference: validated.reference,
     notes: validated.notes,
@@ -868,7 +1337,7 @@ export const updatePayout = async (req: Request, res: Response): Promise<void> =
   if (validated.cashAmount !== undefined) payout.cashAmount = validated.cashAmount;
   if (validated.upiAmount !== undefined) payout.upiAmount = validated.upiAmount;
   if (validated.isHistorical !== undefined) payout.isHistorical = validated.isHistorical;
-  if (validated.payoutDate !== undefined) payout.payoutDate = new Date(validated.payoutDate);
+  if (validated.payoutDate !== undefined) payout.payoutDate = parseDateInput(validated.payoutDate);
   if (validated.sourceBankAccountId !== undefined) payout.sourceBankAccountId = validated.sourceBankAccountId as any;
   if (validated.status !== undefined) payout.status = validated.status;
   if (validated.reference !== undefined) payout.reference = validated.reference;
@@ -1725,7 +2194,7 @@ export const recordAdjustment = async (req: Request, res: Response): Promise<voi
     amount: validated.amount,
     reason: validated.reason,
     notes: validated.notes,
-    date: validated.date ? new Date(validated.date) : new Date(),
+    date: validated.date ? parseDateInput(validated.date) : new Date(),
   });
 
   sendSuccess(res, adjustment.toJSON(), 'Chit fund adjustment recorded', 201);
@@ -1795,7 +2264,7 @@ export const separateExistingMoney = async (req: Request, res: Response): Promis
     amount: validated.amount,
     reason: validated.description || 'Existing chit-fund money separated from personal balance',
     notes: validated.notes,
-    date: validated.date ? new Date(validated.date) : new Date(),
+    date: validated.date ? parseDateInput(validated.date) : new Date(),
   });
 
   const newChitFundMoneyHeld = safeAdd(totalChitFundMoneyHeld, validated.amount);
@@ -1862,6 +2331,9 @@ export const getReconciliation = async (req: Request, res: Response): Promise<vo
     return;
   }
 
+  const requestedPeriod = normalizeCyclePeriod(req.query.period as string | undefined);
+  const selectedPeriod = requestedPeriod || normalizeCyclePeriod(fund.currentPeriod) || getChitCycleInfo(new Date()).cyclePeriod;
+
   const designatedAccount = await BankAccount.findOne({
     userId,
     isChitFundAccount: true,
@@ -1869,16 +2341,19 @@ export const getReconciliation = async (req: Request, res: Response): Promise<vo
   });
 
   const [allCollections, allPayouts, allAdjustments, activeMembers] = await Promise.all([
-    ChitFundCollection.find({ userId, chitFundId: fund._id }).populate('memberId', 'name'),
+    ChitFundCollection.find({ userId, chitFundId: fund._id })
+      .populate('memberId', 'name')
+      .populate('receivingBankAccountId', 'accountName bankName')
+      .sort({ collectionDate: 1, createdAt: 1 }),
     ChitFundPayout.find({ userId, chitFundId: fund._id }),
     ChitFundAdjustment.find({ userId, chitFundId: fund._id }),
-    ChitFundMember.find({ userId, chitFundId: fund._id, status: 'active' }),
+    ChitFundMember.find({ userId, chitFundId: fund._id, status: 'active' }).sort({ name: 1 }),
   ]);
 
-  const totalCollected = allCollections.reduce((sum, c) => sum + c.actualAmountReceived, 0);
-  const totalPayouts = allPayouts.filter((p) => p.status === 'completed').reduce((sum, p) => sum + p.amount, 0);
-  const totalAdjustments = allAdjustments.reduce((sum, a) => sum + a.amount, 0);
-  const chitFundLedgerBalance = Math.max(0, safeAdd(safeSubtract(totalCollected, totalPayouts), totalAdjustments));
+  // Bank Reserve Liability uses authoritative calculateChitFundsHeldInBank so Cash in Hand and historical
+  // payouts stay segregated cleanly from bank reserves.
+  const chitFundLedgerBalance = await calculateChitFundsHeldInBank(userId, designatedAccount?._id);
+  const cashInHandChitFunds = await calculateChitCashInHand(userId, fund._id);
 
   const recordedBankBalance = designatedAccount ? designatedAccount.currentBalance : 0;
   const expectedPersonalAvailableBalance = designatedAccount
@@ -1889,42 +2364,41 @@ export const getReconciliation = async (req: Request, res: Response): Promise<vo
     ? safeSubtract(chitFundLedgerBalance, recordedBankBalance)
     : 0;
 
-  // Unmatched / cash collections (not routed through designated account)
-  const cashCollections = allCollections.filter(
-    (c) => !c.receivingBankAccountId || (designatedAccount && c.receivingBankAccountId.toString() !== designatedAccount._id.toString())
-  );
+  // Cash / unrouted collections (either Cash in Hand or bank-routed outside designated account)
+  const cashCollections = allCollections.filter((c) => {
+    if (isChitCashPayment(c)) return true;
+    if (!c.receivingBankAccountId) return true;
+    const recvId = (c.receivingBankAccountId as any)?._id?.toString() || c.receivingBankAccountId.toString();
+    return Boolean(designatedAccount && recvId !== designatedAccount._id.toString());
+  });
   const cashPayouts = allPayouts.filter(
     (p) => !p.sourceBankAccountId || (designatedAccount && p.sourceBankAccountId.toString() !== designatedAccount._id.toString())
   );
 
-  // Outstanding member dues for current period
-  const periodCollections = allCollections.filter((c) => c.collectionPeriod === fund.currentPeriod);
-  const memberDues = activeMembers.map((m) => {
-    const paid = periodCollections
-      .filter((c) => (c.memberId as any)?._id?.toString() === m._id.toString() || c.memberId?.toString() === m._id.toString())
-      .reduce((sum, c) => sum + c.actualAmountReceived, 0);
-    const due = Math.max(0, safeSubtract(m.totalExpectedPerPeriod, paid));
-    return {
-      memberId: m._id.toString(),
-      memberName: m.name,
-      numberOfChits: m.numberOfChits,
-      expected: m.totalExpectedPerPeriod,
-      received: paid,
-      outstanding: due,
-    };
-  }).filter((m) => m.outstanding > 0);
+  // Single authoritative reconciliation calculation for selected cycle (includes Cash in Hand + UPI + historical)
+  const reconResult = computeChitCycleReconciliation({
+    members: activeMembers,
+    collections: allCollections,
+    cyclePeriod: selectedPeriod,
+    defaultExpectedPerPeriod: fund.defaultContributionPerChit || 5000,
+  });
 
   sendSuccess(res, {
     designatedAccount: designatedAccount ? designatedAccount.toJSON() : null,
     recordedBankBalance,
     chitFundLedgerBalance,
+    cashInHandChitFunds,
     expectedPersonalAvailableBalance,
     hasDiscrepancy: discrepancy > 0,
     discrepancyAmount: discrepancy,
     cashCollectionsCount: cashCollections.length,
-    cashCollectionsAmount: cashCollections.reduce((s, c) => s + c.actualAmountReceived, 0),
+    cashCollectionsAmount: cashCollections.reduce((s, c) => safeAdd(s, c.actualAmountReceived), 0),
     cashPayoutsCount: cashPayouts.length,
-    cashPayoutsAmount: cashPayouts.reduce((s, p) => s + p.amount, 0),
-    outstandingMemberDues: memberDues,
+    cashPayoutsAmount: cashPayouts.reduce((s, p) => safeAdd(s, p.amount), 0),
+    selectedPeriod,
+    currentPeriod: fund.currentPeriod,
+    reconciliationSummary: reconResult.summary,
+    memberReconciliation: reconResult.memberReconciliation,
+    outstandingMemberDues: reconResult.outstandingMemberDues,
   });
 };

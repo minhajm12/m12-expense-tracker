@@ -95,7 +95,7 @@ export default function LendingBorrowingPage() {
     personName: '',
     phoneNumber: '',
     amount: '',
-    date: new Date().toISOString().split('T')[0],
+    date: formatDateToInput(new Date()),
     dueDate: '',
     paymentMethod: 'upi' as 'upi' | 'cash',
     bankAccountId: '',
@@ -108,7 +108,7 @@ export default function LendingBorrowingPage() {
   // Repayment Form State
   const [repayData, setRepayData] = useState({
     amount: '',
-    date: new Date().toISOString().split('T')[0],
+    date: formatDateToInput(new Date()),
     paymentMethod: 'upi' as 'upi' | 'cash',
     bankAccountId: '',
     notes: '',
@@ -470,7 +470,7 @@ export default function LendingBorrowingPage() {
       personName: '',
       phoneNumber: '',
       amount: '',
-      date: new Date().toISOString().split('T')[0],
+      date: formatDateToInput(new Date()),
       dueDate: '',
       paymentMethod: 'upi',
       bankAccountId: accounts[0]?.id || '',
@@ -484,7 +484,7 @@ export default function LendingBorrowingPage() {
   const resetRepayData = () => {
     setRepayData({
       amount: '',
-      date: new Date().toISOString().split('T')[0],
+      date: formatDateToInput(new Date()),
       paymentMethod: 'upi',
       bankAccountId: accounts[0]?.id || '',
       notes: '',
@@ -499,8 +499,8 @@ export default function LendingBorrowingPage() {
       personName: rec.personName,
       phoneNumber: rec.phoneNumber || '',
       amount: rec.amount.toString(),
-      date: rec.date ? rec.date.split('T')[0] : '',
-      dueDate: rec.dueDate ? rec.dueDate.split('T')[0] : '',
+      date: rec.date ? formatDateToInput(rec.date) : '',
+      dueDate: rec.dueDate ? formatDateToInput(rec.dueDate) : '',
       paymentMethod: rec.paymentMethod,
       bankAccountId: rec.bankAccountId || accounts[0]?.id || '',
       description: rec.description || '',
@@ -515,7 +515,7 @@ export default function LendingBorrowingPage() {
     setSelectedRecord(rec);
     setRepayData({
       amount: rec.outstandingAmount.toString(),
-      date: new Date().toISOString().split('T')[0],
+      date: formatDateToInput(new Date()),
       paymentMethod: 'upi',
       bankAccountId: accounts[0]?.id || '',
       notes: '',

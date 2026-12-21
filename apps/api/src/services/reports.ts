@@ -751,7 +751,9 @@ export async function getMonthlyIncomeSummary(
     status: TransactionStatus.COMPLETED,
     type: TransactionType.INCOME,
     date: { $gte: prevStart, $lte: prevEnd },
-  });
+  })
+    .select('amount category refundClassification')
+    .lean();
 
   const prevIncomeCategoryMap = new Map<string, { total: number; count: number }>();
   let prevTotal = 0;
@@ -842,8 +844,18 @@ export async function getMonthlyIncomeSummary(
     .sort((a, b) => b.amount - a.amount)
     .slice(0, 10);
 
-  // 6-month historical trend
-  const trend: Array<{ month: string; income: number }> = [];
+  // 6-month historical trend via a single MongoDB aggregation (replaces 6 sequential queries)
+  let earliestYear = year;
+  let earliestMonth = month - 5;
+  while (earliestMonth < 1) {
+    earliestMonth += 12;
+    earliestYear -= 1;
+  }
+  const sixMonthStart = getStartOfDay(
+    new Date(Date.UTC(earliestYear, earliestMonth - 1, 1, 12, 0, 0)),
+    'Asia/Kolkata'
+  );
+  const sixMonthBuckets: Array<{ key: string; label: string }> = [];
   for (let i = 5; i >= 0; i--) {
     let tYear = year;
     let tMonth = month - i;
@@ -852,38 +864,63 @@ export async function getMonthlyIncomeSummary(
       tYear -= 1;
     }
     const tFirst = new Date(Date.UTC(tYear, tMonth - 1, 1, 12, 0, 0));
-    const tLast = new Date(Date.UTC(tYear, tMonth, 0, 12, 0, 0));
-    const tStart = getStartOfDay(tFirst, 'Asia/Kolkata');
-    const tEnd = getEndOfDay(tLast, 'Asia/Kolkata');
-
-    const mKey = `${tYear}-${String(tMonth).padStart(2, '0')}`;
-    const mLabel = tFirst.toLocaleDateString('en-IN', {
-      month: 'short',
-      year: 'numeric',
-      timeZone: 'Asia/Kolkata',
+    sixMonthBuckets.push({
+      key: `${tYear}-${String(tMonth).padStart(2, '0')}`,
+      label: tFirst.toLocaleDateString('en-IN', {
+        month: 'short',
+        year: 'numeric',
+        timeZone: 'Asia/Kolkata',
+      }),
     });
-
-    const mTxList = await Transaction.find({
-      userId,
-      status: TransactionStatus.COMPLETED,
-      type: TransactionType.INCOME,
-      date: { $gte: tStart, $lte: tEnd },
-    });
-
-    let mTotal = 0;
-    for (const t of mTxList) {
-      const isMRefund =
-        (t.category || '').trim().toLowerCase() === 'refunds received' ||
-        t.refundClassification === RefundClassification.LINKED_REFUND ||
-        t.refundClassification === RefundClassification.UNLINKED_REFUND ||
-        t.refundClassification === RefundClassification.PURCHASE_CASHBACK;
-      if (!isMRefund && configuredSet.has((t.category || '').trim().toLowerCase())) {
-        mTotal = safeAdd(mTotal, t.amount);
-      }
-    }
-
-    trend.push({ month: mLabel, income: mTotal });
   }
+
+  const configuredLowerList = Array.from(configuredSet);
+  const trendAgg = await Transaction.aggregate([
+    {
+      $match: {
+        userId,
+        status: TransactionStatus.COMPLETED,
+        type: TransactionType.INCOME,
+        date: { $gte: sixMonthStart, $lte: endDate },
+      },
+    },
+    {
+      $project: {
+        amount: 1,
+        catLower: { $toLower: { $trim: { input: { $ifNull: ['$category', ''] } } } },
+        refundClassification: 1,
+        monthKey: { $dateToString: { format: '%Y-%m', date: '$date', timezone: 'Asia/Kolkata' } },
+      },
+    },
+    {
+      $match: {
+        catLower: { $in: configuredLowerList, $ne: 'refunds received' },
+        refundClassification: {
+          $nin: [
+            RefundClassification.LINKED_REFUND,
+            RefundClassification.UNLINKED_REFUND,
+            RefundClassification.PURCHASE_CASHBACK,
+          ],
+        },
+      },
+    },
+    {
+      $group: {
+        _id: '$monthKey',
+        totalCents: { $sum: { $round: [{ $multiply: ['$amount', 100] }, 0] } },
+      },
+    },
+  ]);
+
+  const trendByMonthKey = new Map<string, number>();
+  for (const row of trendAgg) {
+    trendByMonthKey.set(row._id, fromCents(Number(row.totalCents || 0)));
+  }
+
+  const trend: Array<{ month: string; income: number }> = sixMonthBuckets.map((b) => ({
+    month: b.label,
+    income: trendByMonthKey.get(b.key) || 0,
+  }));
 
   return {
     month: targetMonth,
@@ -952,7 +989,7 @@ export async function getMonthlyExpensesSummary(
     BankAccount.find({ userId }).select('_id accountName').lean(),
     CreditCard.find({ userId }).select('_id cardNickname').lean(),
     User.findById(userId).select('preferences.expenseCategories').lean(),
-    Category.find({ userId, type: 'expense', isActive: { $ne: false } }).lean(),
+    Category.find({ userId, type: 'expense', isEnabled: { $ne: false } }).lean(),
   ]);
 
   const configuredCategories: string[] =
@@ -1155,17 +1192,24 @@ export async function getMonthlyExpensesSummary(
     status: TransactionStatus.COMPLETED,
     type: { $in: [TransactionType.EXPENSE, TransactionType.CREDIT_CARD_REFUND] },
     date: { $gte: prevStart, $lte: prevEnd },
-  });
+  })
+    .select('_id type amount category originalExpenseId')
+    .lean();
 
   const prevExpenseIds = prevTransactions
     .filter((ptx) => ptx.type === TransactionType.EXPENSE)
     .map((ptx) => ptx._id);
 
-  const prevLinkedRefunds = await Transaction.find({
-    userId,
-    originalExpenseId: { $in: prevExpenseIds },
-    status: { $ne: TransactionStatus.CANCELLED },
-  });
+  const prevLinkedRefunds =
+    prevExpenseIds.length > 0
+      ? await Transaction.find({
+          userId,
+          originalExpenseId: { $in: prevExpenseIds },
+          status: { $ne: TransactionStatus.CANCELLED },
+        })
+          .select('amount originalExpenseId')
+          .lean()
+      : [];
 
   const prevRefundMap = new Map<string, number>();
   for (const r of prevLinkedRefunds) {
@@ -1416,8 +1460,8 @@ export async function getAvailableExpenseCategories(userId: mongoose.Types.Objec
   const customCategories = await Category.find({
     userId,
     type: 'expense',
-    isActive: { $ne: false },
-  });
+    isEnabled: { $ne: false },
+  }).lean();
 
   const availableMap = new Map<string, { name: string; isCustom: boolean; isConfigured: boolean; icon?: string; color?: string }>();
 
