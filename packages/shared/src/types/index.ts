@@ -205,6 +205,13 @@ export interface Transaction {
   isPastRecorded?: boolean;
   originalExpenseId?: string;
   refundClassification?: RefundClassification;
+  importBatchId?: string;
+  importSource?: 'manual' | 'spreadsheet_import';
+  importSheetName?: string;
+  importRowNumber?: number;
+  importOriginalStatus?: string;
+  importBalanceEffectApplied?: boolean;
+  importEditedAfterImport?: boolean;
   netExpense?: number;
   totalRefunded?: number;
   remainingRefundable?: number;
@@ -1559,6 +1566,301 @@ export interface TrendAnalyticsResponse {
   series: AnalyticsSeriesPoint[];
   summary: AnalyticsTrendSummary;
 }
+
+// ==========================================
+// Financial Data Import Module Types
+// ==========================================
+
+export type ImportFileFormat = 'xlsx' | 'xls' | 'csv';
+export type ImportDefaultType = 'income' | 'expense';
+export type ImportTableClassification = 'transactions' | 'summary_matrix' | 'summary';
+export type ImportDuplicateStatus = 'new' | 'possible_duplicate' | 'exact_duplicate';
+export type ImportPaymentStatusClass = 'received' | 'pending' | 'unknown';
+export type ImportValidationStatus = 'valid' | 'invalid' | 'pending';
+export type ImportBatchStatus = 'processing' | 'completed' | 'failed' | 'deleting' | 'deleted';
+
+export type ImportMappableField =
+  | 'ignore'
+  | 'date'
+  | 'title'
+  | 'amount'
+  | 'incomeAmount'
+  | 'expenseAmount'
+  | 'type'
+  | 'category'
+  | 'status'
+  | 'paymentMethod'
+  | 'account'
+  | 'merchant'
+  | 'notes';
+
+export interface ImportColumnMapping {
+  [columnIndex: string]: ImportMappableField;
+}
+
+export interface ImportSummaryColumnInfo {
+  colIndex: number;
+  header: string;
+  action: 'extract_monthly_entry' | 'exclude_total' | 'exclude_duplicate_stream' | 'exclude_formula' | 'month_label';
+  reason: string;
+  inferredCategory?: string;
+  nonEmptyCount: number;
+  formulaCount: number;
+}
+
+export interface ImportDetectedTable {
+  id: string;
+  sheetName: string;
+  title: string;
+  classification: ImportTableClassification;
+  classificationReason: string;
+  defaultInclude: boolean;
+  colStart: number;
+  colEnd: number;
+  headerRow: number;
+  dataRowCount: number;
+  headers: Array<{
+    index: number;
+    label: string;
+    suggestedField: ImportMappableField;
+    sampleValues: string[];
+    isMerged?: boolean;
+    mergeRange?: string; // e.g. "A:C" or "B:C"
+    colStart?: number;
+    colEnd?: number;
+  }>;
+  sampleRows: string[][];
+  detectedMapping: ImportColumnMapping;
+  detectedType: ImportDefaultType | 'mixed';
+  monthSectionCount: number;
+  formulaCellCount: number;
+  summaryColumns?: ImportSummaryColumnInfo[];
+  detectedYear?: number | null;
+}
+
+export interface ImportParsedSheet {
+  name: string;
+  rowCount: number;
+  colCount: number;
+  detectedYear: number | null;
+  tables: ImportDetectedTable[];
+  isEmpty: boolean;
+}
+
+export interface ImportPreviousFileMatch {
+  batchId: string;
+  batchCode: string;
+  originalFilename: string;
+  importedAt: string;
+  importedCount: number;
+  status: ImportBatchStatus;
+}
+
+export interface ImportParseResponse {
+  sessionId: string;
+  expiresAt: string;
+  fileInfo: {
+    filename: string;
+    format: ImportFileFormat;
+    sizeBytes: number;
+    fileHash: string;
+  };
+  defaultType: ImportDefaultType;
+  totalRowsDetected: number;
+  sheets: ImportParsedSheet[];
+  detectedSpreadsheetCategories: string[];
+  previousBatchMatch: ImportPreviousFileMatch | null;
+  warnings: string[];
+}
+
+export interface ImportDuplicateMatchInfo {
+  existingId: string;
+  source: 'database' | 'intra_file';
+  title: string;
+  amount: number;
+  date: string; // YYYY-MM-DD
+  type: 'income' | 'expense';
+  category: string;
+  paymentMethod?: string;
+  accountId?: string;
+  accountName?: string;
+  creditCardId?: string;
+  creditCardName?: string;
+  isPastRecorded?: boolean;
+  importBatchId?: string;
+  matchReason: string;
+  similarityScore: number; // 0..100
+}
+
+export interface ImportExcludedRow {
+  rowKey: string;
+  sheetName: string;
+  rowNumber: number;
+  tableId: string;
+  reason: string;
+  rawSummary: string;
+  amount?: number | null;
+  category?: string;
+}
+
+export interface ImportCandidateRow {
+  rowKey: string;
+  sheetName: string;
+  rowNumber: number;
+  tableId: string;
+  tableTitle: string;
+  type: 'income' | 'expense';
+  date: string | null; // YYYY-MM-DD
+  rawDate?: string;
+  isSuggestedDate: boolean;
+  suggestedDateReason?: string;
+  title: string;
+  amount: number | null;
+  rawAmount?: string;
+  category: string;
+  categoryId?: string;
+  rawCategory?: string;
+  categoryValid: boolean;
+  paymentStatusRaw?: string;
+  paymentStatusClass: ImportPaymentStatusClass;
+  paymentMethod: PaymentMethod;
+  paymentChannel: PaymentChannel;
+  accountId?: string;
+  creditCardId?: string;
+  merchantOrRecipient?: string;
+  notes?: string;
+  isPastTransaction: boolean;
+  selected: boolean;
+  excludedByUser: boolean;
+  duplicateStatus: ImportDuplicateStatus;
+  duplicateOverride?: 'none' | 'import_anyway' | 'not_duplicate';
+  duplicateMatch?: ImportDuplicateMatchInfo | null;
+  validationStatus: ImportValidationStatus;
+  validationErrors: string[];
+  fingerprint: string;
+  isMonthlySalaryEntry?: boolean;
+}
+
+export interface ImportAnalyzeSummary {
+  totalSpreadsheetRows: number;
+  individualTransactionsDetected: number;
+  summaryRowsExcluded: number;
+  newCount: number;
+  possibleDuplicateCount: number;
+  exactDuplicateCount: number;
+  pendingCount: number;
+  invalidCount: number;
+  selectedCount: number;
+  selectedPastCount: number;
+  selectedNormalCount: number;
+  totalSelectedAmount: number;
+  excludedSummaryTotal: number;
+}
+
+export interface ImportAnalyzeResponse {
+  sessionId: string;
+  rows: ImportCandidateRow[];
+  excludedSummaryRows: ImportExcludedRow[];
+  detectedSpreadsheetCategories: string[];
+  summary: ImportAnalyzeSummary;
+  warnings: string[];
+}
+
+export interface ImportBalanceEffectSummaryItem {
+  targetType: 'bank_account' | 'credit_card' | 'cash';
+  targetId?: string;
+  targetName: string;
+  netAmount: number;
+  transactionCount: number;
+}
+
+export interface ImportBatchRecord {
+  id: string;
+  userId: string;
+  batchCode: string;
+  originalFilename: string;
+  fileFormat: ImportFileFormat;
+  fileSizeBytes: number;
+  defaultTransactionType: 'income' | 'expense' | 'mixed';
+  transactionTypes: Array<'income' | 'expense'>;
+  worksheetNames: string[];
+  totalRowsDetected: number;
+  individualTransactionsDetected: number;
+  summaryRowsExcluded: number;
+  pendingRowsSkipped: number;
+  importedCount: number;
+  skippedDuplicateCount: number;
+  invalidCount: number;
+  excludedByUserCount: number;
+  pastTransactionCount: number;
+  normalTransactionCount: number;
+  totalImportedAmount: number;
+  totalPastAmount: number;
+  totalNormalAmount: number;
+  status: ImportBatchStatus;
+  failureReason?: string;
+  atomicityMode?: 'mongodb_transaction' | 'compensating_rollback';
+  balanceEffectsSummary: ImportBalanceEffectSummaryItem[];
+  importedAt: string;
+  deletedAt?: string;
+  deletionSummary?: {
+    deletedTransactionCount: number;
+    pastDeletedCount: number;
+    normalDeletedCount: number;
+    reversedTargets: string[];
+  };
+  sourceMetadata?: {
+    detectedLayout?: string;
+    salaryRowsImported?: number;
+    notes?: string;
+  };
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface ImportCommitResponse {
+  batch: ImportBatchRecord;
+  alreadyProcessed: boolean;
+  importedCount: number;
+  pastTransactionCount: number;
+  normalTransactionCount: number;
+  skippedDuplicateCount: number;
+  invalidCount: number;
+  excludedByUserCount: number;
+  pendingRowsSkipped: number;
+  totalImportedAmount: number;
+  balanceEffectsSummary: ImportBalanceEffectSummaryItem[];
+}
+
+export interface ImportBatchDeletionDependency {
+  transactionId: string;
+  title: string;
+  amount: number;
+  date: string;
+  reason: string;
+  dependencyType:
+    | 'linked_refund'
+    | 'investment_contribution'
+    | 'investment_payout'
+    | 'emi_occurrence'
+    | 'recurring_occurrence'
+    | 'chit_collection'
+    | 'cash_adjustment'
+    | 'edited_after_import';
+  blocking: boolean;
+}
+
+export interface ImportBatchDeletionPreview {
+  batch: ImportBatchRecord;
+  transactionCount: number;
+  pastTransactionCount: number;
+  normalTransactionCount: number;
+  estimatedReversals: ImportBalanceEffectSummaryItem[];
+  blockingDependencies: ImportBatchDeletionDependency[];
+  editedTransactions: ImportBatchDeletionDependency[];
+  canDelete: boolean;
+}
+
 
 
 

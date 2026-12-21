@@ -33,6 +33,7 @@ import {
   Minus,
   Eye,
   Trash2,
+  Upload,
 } from 'lucide-react';
 import {
   formatCurrency,
@@ -57,6 +58,12 @@ import {
 } from 'recharts';
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription } from '@/components/ui/dialog';
 import { FlowAnalyticsSection } from '@/components/analytics/flow-analytics-section';
+import dynamic from 'next/dynamic';
+
+const ImportDataWizard = dynamic(
+  () => import('@/components/import/import-data-wizard').then((m) => m.ImportDataWizard),
+  { ssr: false }
+);
 
 const EXPENSE_CHART_COLORS = [
   '#CC0000',
@@ -105,6 +112,7 @@ export default function ExpensesPage() {
   const [prevMonthTransactions, setPrevMonthTransactions] = useState<MonthlyExpenseTransaction[]>([]);
   const [loadingPrevMonthTx, setLoadingPrevMonthTx] = useState(false);
   const [deletingTxId, setDeletingTxId] = useState<string | null>(null);
+  const [showImportWizard, setShowImportWizard] = useState<boolean>(false);
 
   const openCategoryModal = async (cat: any) => {
     setModalCategory(cat);
@@ -378,6 +386,18 @@ export default function ExpensesPage() {
                 {data.configuredCategories.length}
               </Badge>
             )}
+          </Button>
+
+          <Button
+            variant="outline"
+            size="sm"
+            onClick={() => setShowImportWizard(true)}
+            className="h-9 gap-1.5 text-xs font-semibold"
+            title="Import Expense Data from Excel or CSV"
+          >
+            <Upload className="h-3.5 w-3.5" />
+            <span className="hidden sm:inline">Import Data</span>
+            <span className="sm:hidden">Import</span>
           </Button>
 
           <Button
@@ -1510,6 +1530,13 @@ export default function ExpensesPage() {
           </div>
         </DialogContent>
       </Dialog>
+
+      <ImportDataWizard
+        open={showImportWizard}
+        onOpenChange={setShowImportWizard}
+        defaultType="expense"
+        onImportSuccess={() => fetchExpensesReport(true)}
+      />
     </div>
   );
 }

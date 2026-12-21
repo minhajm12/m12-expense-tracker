@@ -48,6 +48,14 @@ export interface ITransaction extends Document {
   isPastRecorded?: boolean;
   originalExpenseId?: mongoose.Types.ObjectId;
   refundClassification?: RefundClassification;
+  importBatchId?: mongoose.Types.ObjectId;
+  importSource?: 'manual' | 'spreadsheet_import';
+  importFingerprint?: string;
+  importSheetName?: string;
+  importRowNumber?: number;
+  importOriginalStatus?: string;
+  importBalanceEffectApplied?: boolean;
+  importEditedAfterImport?: boolean;
   isUntrackedCash?: boolean;
   cashSource?: 'tracked_personal_cash' | 'untracked_cash';
   createdAt: Date;
@@ -246,6 +254,40 @@ const TransactionSchema = new Schema<ITransaction>(
       enum: Object.values(RefundClassification),
       index: true,
     },
+    importBatchId: {
+      type: Schema.Types.ObjectId,
+      ref: 'ImportBatch',
+      index: true,
+    },
+    importSource: {
+      type: String,
+      enum: ['manual', 'spreadsheet_import'],
+    },
+    importFingerprint: {
+      type: String,
+      trim: true,
+      index: true,
+    },
+    importSheetName: {
+      type: String,
+      trim: true,
+      maxlength: 120,
+    },
+    importRowNumber: {
+      type: Number,
+    },
+    importOriginalStatus: {
+      type: String,
+      trim: true,
+      maxlength: 100,
+    },
+    importBalanceEffectApplied: {
+      type: Boolean,
+    },
+    importEditedAfterImport: {
+      type: Boolean,
+      default: false,
+    },
     isUntrackedCash: {
       type: Boolean,
       default: false,
@@ -278,6 +320,7 @@ const TransactionSchema = new Schema<ITransaction>(
         ret.investmentContributionId = ret.investmentContributionId ? ret.investmentContributionId.toString() : undefined;
         ret.categoryId = ret.categoryId ? ret.categoryId.toString() : undefined;
         ret.originalExpenseId = ret.originalExpenseId ? ret.originalExpenseId.toString() : undefined;
+        ret.importBatchId = ret.importBatchId ? ret.importBatchId.toString() : undefined;
         ret.occurrenceKey = ret.occurrenceKey || undefined;
         delete ret._id;
         delete ret.__v;
@@ -297,6 +340,8 @@ TransactionSchema.index({ userId: 1, category: 1, date: -1 });
 TransactionSchema.index({ userId: 1, categoryId: 1, date: -1 });
 TransactionSchema.index({ userId: 1, type: 1, date: -1 });
 TransactionSchema.index({ userId: 1, originalExpenseId: 1, status: 1 });
+TransactionSchema.index({ userId: 1, importBatchId: 1 });
+TransactionSchema.index({ userId: 1, importFingerprint: 1 });
 TransactionSchema.index(
   { userId: 1, idempotencyKey: 1 },
   {

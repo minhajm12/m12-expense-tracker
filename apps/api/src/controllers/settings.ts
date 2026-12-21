@@ -24,6 +24,8 @@ import { EmiOccurrence } from '../models/EmiOccurrence';
 import { PassThroughMoney } from '../models/PassThroughMoney';
 import { AuditLog } from '../models/AuditLog';
 import { Notification } from '../models/Notification';
+import { ImportBatch } from '../models/ImportBatch';
+import { ImportPreviewSession } from '../models/ImportPreviewSession';
 import { sendSuccess, sendError } from '../utils/api-response';
 import { clearAuthCookie } from '../utils/token';
 import {
@@ -284,6 +286,8 @@ export const resetAllFinancialData = async (req: Request, res: Response): Promis
     EmiOccurrence.deleteMany({ userId }),
     CashAccount.deleteMany({ userId }),
     PassThroughMoney.deleteMany({ userId }),
+    ImportBatch.deleteMany({ userId }),
+    ImportPreviewSession.deleteMany({ userId }),
   ]);
 
   sendSuccess(
@@ -346,6 +350,8 @@ export const deleteAccountPermanently = async (req: Request, res: Response): Pro
     AuditLog.deleteMany({ userId }),
     PassThroughMoney.deleteMany({ userId }),
     Notification.deleteMany({ userId }),
+    ImportBatch.deleteMany({ userId }),
+    ImportPreviewSession.deleteMany({ userId }),
   ]);
 
   // Clean up stored profile image from GridFS if any

@@ -26,6 +26,7 @@ import {
   Layers,
   Sliders,
   RotateCcw,
+  FileSpreadsheet,
   LogOut,
   ListChecks,
   ShoppingBasket,
@@ -121,6 +122,7 @@ export function Sidebar({ className, onNavigate, collapsed = false }: SidebarPro
 
   const settingsChildren = [
     { name: 'Application Settings', href: '/settings/application', icon: Sliders },
+    { name: 'Import Data', href: '/settings/import-data', icon: FileSpreadsheet },
     { name: 'Reset & Delete', href: '/settings/reset-delete', icon: RotateCcw },
   ];
 

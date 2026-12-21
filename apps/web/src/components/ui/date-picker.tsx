@@ -70,7 +70,23 @@ export function DatePicker({
   const year = currentViewMonth.getFullYear();
   const month = currentViewMonth.getMonth(); // 0-indexed
 
-  const monthName = currentViewMonth.toLocaleString('en-IN', { month: 'long', year: 'numeric' });
+  const currentYear = new Date().getFullYear();
+  const yearOptions = React.useMemo(() => {
+    const minY = Math.min(currentYear - 25, year, parsedDate ? parsedDate.getFullYear() : year);
+    const maxY = Math.max(currentYear + 5, year, parsedDate ? parsedDate.getFullYear() : year);
+    const opts: number[] = [];
+    for (let y = minY; y <= maxY; y++) opts.push(y);
+    return opts;
+  }, [currentYear, year, parsedDate]);
+
+  const monthOptions = React.useMemo(
+    () =>
+      Array.from({ length: 12 }, (_, idx) => ({
+        value: idx,
+        label: new Date(2024, idx, 1).toLocaleString('en-IN', { month: 'short' }),
+      })),
+    []
+  );
 
   // Compute days in month
   const firstDayOfWeek = new Date(year, month, 1).getDay(); // 0=Sun
@@ -115,33 +131,56 @@ export function DatePicker({
           <span className="truncate">{formattedDisplay || placeholder}</span>
         </Button>
       </PopoverTrigger>
-      <PopoverContent className="w-auto p-3" align="start">
+      <PopoverContent className="w-[264px] max-w-[calc(100vw-1.5rem)] p-3" align="start">
         <div className="space-y-3">
-          {/* Header */}
-          <div className="flex items-center justify-between gap-2">
-            <span className="text-xs font-semibold text-foreground">{monthName}</span>
-            <div className="flex items-center gap-1">
-              <Button
-                type="button"
-                variant="ghost"
-                size="sm"
-                aria-label="Previous month"
-                className="h-7 w-7 p-0"
-                onClick={handlePrevMonth}
+          {/* Header with Month / Year quick-jump selects for historical dates */}
+          <div className="flex items-center justify-between gap-1.5">
+            <Button
+              type="button"
+              variant="ghost"
+              size="sm"
+              aria-label="Previous month"
+              className="h-7 w-7 p-0 shrink-0"
+              onClick={handlePrevMonth}
+            >
+              <ChevronLeft className="h-4 w-4" />
+            </Button>
+            <div className="flex items-center gap-1 min-w-0 flex-1 justify-center">
+              <select
+                aria-label="Select month"
+                value={month}
+                onChange={(e) => setCurrentViewMonth(new Date(year, Number(e.target.value), 1))}
+                className="h-7 rounded-md border border-border bg-background px-1.5 text-xs font-semibold text-foreground focus:outline-none focus:ring-1 focus:ring-ring min-w-0"
               >
-                <ChevronLeft className="h-4 w-4" />
-              </Button>
-              <Button
-                type="button"
-                variant="ghost"
-                size="sm"
-                aria-label="Next month"
-                className="h-7 w-7 p-0"
-                onClick={handleNextMonth}
+                {monthOptions.map((m) => (
+                  <option key={m.value} value={m.value}>
+                    {m.label}
+                  </option>
+                ))}
+              </select>
+              <select
+                aria-label="Select year"
+                value={year}
+                onChange={(e) => setCurrentViewMonth(new Date(Number(e.target.value), month, 1))}
+                className="h-7 rounded-md border border-border bg-background px-1.5 text-xs font-semibold text-foreground font-mono focus:outline-none focus:ring-1 focus:ring-ring min-w-0"
               >
-                <ChevronRight className="h-4 w-4" />
-              </Button>
+                {yearOptions.map((y) => (
+                  <option key={y} value={y}>
+                    {y}
+                  </option>
+                ))}
+              </select>
             </div>
+            <Button
+              type="button"
+              variant="ghost"
+              size="sm"
+              aria-label="Next month"
+              className="h-7 w-7 p-0 shrink-0"
+              onClick={handleNextMonth}
+            >
+              <ChevronRight className="h-4 w-4" />
+            </Button>
           </div>
 
           {/* Weekday headers */}

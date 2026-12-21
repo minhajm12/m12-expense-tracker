@@ -37,19 +37,24 @@ import { PassThroughMoney } from '../models/PassThroughMoney';
  */
 export const recalculateAccountBalance = async (
   accountId: string | mongoose.Types.ObjectId,
-  userId: string | mongoose.Types.ObjectId
+  userId: string | mongoose.Types.ObjectId,
+  session?: mongoose.ClientSession
 ): Promise<number> => {
-  const account = await BankAccount.findOne({ _id: accountId, userId });
+  const accountQuery = BankAccount.findOne({ _id: accountId, userId });
+  if (session) accountQuery.session(session);
+  const account = await accountQuery;
   if (!account) {
     throw new AppError('Bank account not found', 404, 'ACCOUNT_NOT_FOUND');
   }
 
   // Find all completed transactions affecting this account
-  const transactions = await Transaction.find({
+  const txQuery = Transaction.find({
     userId,
     status: TransactionStatus.COMPLETED,
     $or: [{ accountId }, { destinationAccountId: accountId }],
   });
+  if (session) txQuery.session(session);
+  const transactions = await txQuery;
 
   // Find all chit fund collections received into this bank account (excluding pure Cash in Hand)
   const collectionFilter: any = {
@@ -66,7 +71,9 @@ export const recalculateAccountBalance = async (
     collectionFilter.receivingBankAccountId = accountId;
   }
 
-  const collections = await ChitFundCollection.find(collectionFilter);
+  const collectionsQuery = ChitFundCollection.find(collectionFilter);
+  if (session) collectionsQuery.session(session);
+  const collections = await collectionsQuery;
 
   // Find all chit fund payouts paid from this account
   const payoutFilter = account.isChitFundAccount
@@ -80,7 +87,9 @@ export const recalculateAccountBalance = async (
       }
     : { userId, sourceBankAccountId: accountId };
 
-  const payouts = await ChitFundPayout.find(payoutFilter);
+  const payoutsQuery = ChitFundPayout.find(payoutFilter);
+  if (session) payoutsQuery.session(session);
+  const payouts = await payoutsQuery;
 
   let balanceCents = toCents(account.openingBalance);
 
@@ -164,13 +173,15 @@ export const recalculateAccountBalance = async (
   }
 
   // Lending and Borrowing records via UPI affecting this bank account
-  const lendingBorrowingRecords = await LendingBorrowing.find({
+  const lbRecQuery = LendingBorrowing.find({
     userId,
     $or: [
       { bankAccountId: accountId },
       { 'repayments.bankAccountId': accountId },
     ],
   });
+  if (session) lbRecQuery.session(session);
+  const lendingBorrowingRecords = await lbRecQuery;
 
   for (const lb of lendingBorrowingRecords) {
     if (lb.paymentMethod === 'upi' && lb.bankAccountId?.toString() === accountId.toString()) {
@@ -205,13 +216,15 @@ export const recalculateAccountBalance = async (
   }
 
   // Pass-Through Money inflows and outflows affecting this bank account
-  const passThroughRecords = await PassThroughMoney.find({
+  const ptQuery = PassThroughMoney.find({
     userId,
     $or: [
       { receivingBankAccountId: accountId },
       { 'sends.bankAccountId': accountId },
     ],
   });
+  if (session) ptQuery.session(session);
+  const passThroughRecords = await ptQuery;
 
   for (const pt of passThroughRecords) {
     if (pt.receivingBankAccountId?.toString() === accountId.toString()) {
@@ -229,7 +242,7 @@ export const recalculateAccountBalance = async (
 
   const finalBalance = fromCents(balanceCents);
   account.currentBalance = finalBalance;
-  await account.save();
+  await account.save(session ? { session } : undefined);
 
   return finalBalance;
 };
@@ -241,18 +254,23 @@ export const recalculateAccountBalance = async (
  */
 export const recalculateCreditCardOutstanding = async (
   creditCardId: string | mongoose.Types.ObjectId,
-  userId: string | mongoose.Types.ObjectId
+  userId: string | mongoose.Types.ObjectId,
+  session?: mongoose.ClientSession
 ): Promise<{ currentOutstanding: number; availableCredit: number }> => {
-  const card = await CreditCard.findOne({ _id: creditCardId, userId });
+  const cardQuery = CreditCard.findOne({ _id: creditCardId, userId });
+  if (session) cardQuery.session(session);
+  const card = await cardQuery;
   if (!card) {
     throw new AppError('Credit card not found', 404, 'CARD_NOT_FOUND');
   }
 
-  const transactions = await Transaction.find({
+  const cardTxQuery = Transaction.find({
     userId,
     creditCardId,
     status: TransactionStatus.COMPLETED,
   });
+  if (session) cardTxQuery.session(session);
+  const transactions = await cardTxQuery;
 
   let outstandingCents = toCents(card.openingOutstanding);
 
@@ -283,7 +301,7 @@ export const recalculateCreditCardOutstanding = async (
 
   card.currentOutstanding = finalOutstanding;
   card.availableCredit = finalAvailable;
-  await card.save();
+  await card.save(session ? { session } : undefined);
 
   return { currentOutstanding: finalOutstanding, availableCredit: finalAvailable };
 };
@@ -637,25 +655,36 @@ export const executeCreditCardRefund = async (params: {
  * Strictly independent of Chit Cash in Hand.
  */
 export const calculatePersonalCashInHand = async (
-  userId: string | mongoose.Types.ObjectId
+  userId: string | mongoose.Types.ObjectId,
+  session?: mongoose.ClientSession
 ): Promise<number> => {
-  let cashDoc = await CashAccount.findOne({ userId });
+  const cashQuery = CashAccount.findOne({ userId });
+  if (session) cashQuery.session(session);
+  let cashDoc = await cashQuery;
   if (!cashDoc) {
-    const legacyCash = await BankAccount.findOne({
+    const legacyQuery = BankAccount.findOne({
       userId,
       accountType: AccountType.CASH,
       isArchived: false,
     });
+    if (session) legacyQuery.session(session);
+    const legacyCash = await legacyQuery;
     const openingBal = legacyCash ? legacyCash.openingBalance : 0;
     const openingDate = legacyCash ? legacyCash.openingBalanceDate : new Date();
-    cashDoc = await CashAccount.create({
-      userId,
-      openingBalance: openingBal,
-      openingBalanceDate: openingDate,
-      currentBalance: openingBal,
-      currency: 'INR',
-      adjustments: [],
-    });
+    const createdArr = await CashAccount.create(
+      [
+        {
+          userId,
+          openingBalance: openingBal,
+          openingBalanceDate: openingDate,
+          currentBalance: openingBal,
+          currency: 'INR',
+          adjustments: [],
+        },
+      ],
+      session ? { session } : undefined
+    );
+    cashDoc = createdArr[0];
   }
 
   let cashCents = toCents(cashDoc.openingBalance);
@@ -673,11 +702,13 @@ export const calculatePersonalCashInHand = async (
   }
 
   // 2. Regular personal cash transactions (income adds, expense subtracts)
-  const cashTransactions = await Transaction.find({
+  const cashTxQuery = Transaction.find({
     userId,
     status: TransactionStatus.COMPLETED,
     paymentMethod: PaymentMethod.CASH,
   });
+  if (session) cashTxQuery.session(session);
+  const cashTransactions = await cashTxQuery;
 
   for (const tx of cashTransactions) {
     // Untracked / external cash payments and past-recorded transactions do not modify tracked personal cash in hand
@@ -701,7 +732,9 @@ export const calculatePersonalCashInHand = async (
 
   // 3. Personal Lending and Borrowing physical cash movements
   // Note: Historical loans/repayments have ZERO balance impact!
-  const lbRecords = await LendingBorrowing.find({ userId });
+  const lbQuery = LendingBorrowing.find({ userId });
+  if (session) lbQuery.session(session);
+  const lbRecords = await lbQuery;
   for (const lb of lbRecords) {
     // Principal movement: ONLY LIVE loans move cash!
     if (lb.paymentMethod === 'cash' && !lb.isHistorical && lb.accountingMode !== 'historical') {
@@ -734,7 +767,7 @@ export const calculatePersonalCashInHand = async (
 
   const finalCash = fromCents(cashCents);
   cashDoc.currentBalance = finalCash;
-  await cashDoc.save();
+  await cashDoc.save(session ? { session } : undefined);
 
   return finalCash;
 };

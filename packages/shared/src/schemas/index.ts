@@ -891,6 +891,111 @@ export const notificationQuerySchema = z.object({
   limit: z.coerce.number().int().positive().max(50).default(20),
 });
 
+// ==========================================
+// Financial Data Import Module Schemas
+// ==========================================
+
+export const importMappableFieldSchema = z.enum([
+  'ignore',
+  'date',
+  'title',
+  'amount',
+  'incomeAmount',
+  'expenseAmount',
+  'type',
+  'category',
+  'status',
+  'paymentMethod',
+  'account',
+  'merchant',
+  'notes',
+]);
+
+export const importAnalyzeSchema = z.object({
+  sessionId: z.string().min(1, 'Import session ID is required'),
+  selectedSheets: z.array(z.string()).optional(),
+  selectedTableIds: z.array(z.string()).optional(),
+  includeSalaryColumns: z.record(z.boolean()).optional(),
+  tableMappings: z.record(z.record(importMappableFieldSchema)).optional(),
+  tableTypes: z.record(z.enum(['income', 'expense', 'mixed'])).optional(),
+  defaultType: z.enum(['income', 'expense']).default('income'),
+  defaultCategory: z.string().trim().max(100).optional(),
+  categoryMappings: z.record(z.string().trim().max(100)).optional(),
+  salaryDay: z.union([z.number().int().min(1).max(31), z.literal('last')]).optional(),
+  yearOverride: z.number().int().min(1990).max(2100).optional().nullable(),
+  defaultPastTransaction: z.boolean().optional().default(true),
+  defaultPaymentMethod: z.nativeEnum(PaymentMethod).optional(),
+  defaultPaymentChannel: z.nativeEnum(PaymentChannel).optional(),
+  defaultAccountId: z.string().optional(),
+  defaultCreditCardId: z.string().optional(),
+});
+
+export const importRowSubmissionSchema = z.object({
+  rowKey: z.string().min(1).max(120),
+  sheetName: z.string().max(120).default('Sheet1'),
+  rowNumber: z.number().int().min(1).max(100000),
+  type: z.enum(['income', 'expense']),
+  date: z.string().regex(/^\d{4}-\d{2}-\d{2}$/, 'Date must be YYYY-MM-DD'),
+  title: z.string().trim().min(1, 'Description is required').max(200),
+  amount: z.number().positive('Amount must be greater than zero').max(1000000000),
+  category: z.string().trim().min(1, 'Category is required').max(100),
+  paymentMethod: z.nativeEnum(PaymentMethod).default(PaymentMethod.OTHER),
+  paymentChannel: z.nativeEnum(PaymentChannel).default(PaymentChannel.OFFLINE),
+  accountId: z.string().optional().nullable(),
+  creditCardId: z.string().optional().nullable(),
+  merchantOrRecipient: z.string().trim().max(200).optional().nullable(),
+  notes: z.string().trim().max(1000).optional().nullable(),
+  isPastTransaction: z.boolean().default(true),
+  paymentStatusRaw: z.string().trim().max(100).optional().nullable(),
+  paymentStatusConfirmedReceived: z.boolean().optional().default(false),
+  duplicateStatus: z.enum(['new', 'possible_duplicate', 'exact_duplicate']).optional(),
+  duplicateOverride: z.enum(['none', 'import_anyway', 'not_duplicate']).optional().default('none'),
+  fingerprint: z.string().max(128).optional(),
+  isMonthlySalaryEntry: z.boolean().optional().default(false),
+});
+
+export const importCheckDuplicatesSchema = z.object({
+  rows: z
+    .array(
+      z.object({
+        rowKey: z.string().min(1).max(120),
+        type: z.enum(['income', 'expense']),
+        date: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).nullable(),
+        title: z.string().max(200),
+        amount: z.number().nullable(),
+        category: z.string().max(100).optional(),
+        accountId: z.string().optional().nullable(),
+        isMonthlySalaryEntry: z.boolean().optional(),
+      })
+    )
+    .max(2000),
+});
+
+export const importCommitSchema = z.object({
+  sessionId: z.string().min(1).optional(),
+  clientRequestId: z.string().min(8, 'Valid client request ID is required').max(120),
+  defaultType: z.enum(['income', 'expense']).default('income'),
+  filename: z.string().trim().min(1).max(255).optional(),
+  fileFormat: z.enum(['xlsx', 'xls', 'csv']).optional(),
+  fileSizeBytes: z.number().int().min(0).optional(),
+  fileHash: z.string().max(128).optional(),
+  worksheetNames: z.array(z.string()).optional(),
+  totalRowsDetected: z.number().int().min(0).optional(),
+  individualTransactionsDetected: z.number().int().min(0).optional(),
+  summaryRowsExcluded: z.number().int().min(0).optional(),
+  pendingRowsSkipped: z.number().int().min(0).optional(),
+  skippedDuplicateCount: z.number().int().min(0).optional(),
+  invalidCount: z.number().int().min(0).optional(),
+  excludedByUserCount: z.number().int().min(0).optional(),
+  rows: z.array(importRowSubmissionSchema).min(1, 'At least one transaction must be selected for import').max(2000),
+  notes: z.string().trim().max(500).optional(),
+});
+
+export const importDeleteBatchSchema = z.object({
+  acknowledgeEditedTransactions: z.boolean().optional().default(false),
+});
+
+
 
 
 

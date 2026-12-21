@@ -844,6 +844,16 @@ export const updateTransaction = async (req: Request, res: Response): Promise<vo
   }
 
   await transaction.save();
+  // Mark imported transactions as edited after import for safe batch deletion warnings
+  // and keep importBalanceEffectApplied synchronized with live isPastRecorded state.
+  if (transaction.importBatchId) {
+    const nextEffectApplied = !transaction.isPastRecorded;
+    if (!transaction.importEditedAfterImport || transaction.importBalanceEffectApplied !== nextEffectApplied) {
+      transaction.importEditedAfterImport = true;
+      transaction.importBalanceEffectApplied = nextEffectApplied;
+      await transaction.save();
+    }
+  }
 
   // If this transaction was linked to an InvestmentContribution, keep actualAmount and account synced!
   const linkedContrib = await InvestmentContribution.findOne({
@@ -1068,6 +1078,7 @@ export const unlinkRefund = async (req: Request, res: Response): Promise<void> =
 
   tx.originalExpenseId = undefined;
   tx.refundClassification = RefundClassification.UNLINKED_REFUND;
+  if (tx.importBatchId) tx.importEditedAfterImport = true;
   await tx.save();
 
   sendSuccess(res, tx.toJSON(), 'Refund unlinked successfully');
@@ -1094,6 +1105,7 @@ export const linkRefund = async (req: Request, res: Response): Promise<void> => 
 
   tx.originalExpenseId = new mongoose.Types.ObjectId(originalExpenseId);
   tx.refundClassification = refundClassification || RefundClassification.LINKED_REFUND;
+  if (tx.importBatchId) tx.importEditedAfterImport = true;
   await tx.save();
 
   sendSuccess(res, tx.toJSON(), 'Refund linked successfully to expense');

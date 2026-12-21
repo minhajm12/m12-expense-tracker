@@ -24,6 +24,7 @@ import investmentRouter from './routes/investment';
 import { passThroughRouter } from './routes/pass-through';
 import { todoRouter } from './routes/todo';
 import { notificationRouter } from './routes/notification';
+import { importRouter } from './routes/import';
 import { apiRateLimiter } from './middleware/rate-limiter';
 import { dbConnectionMiddleware } from './middleware/db-connection';
 import { performanceMonitor } from './middleware/performance';
@@ -100,6 +101,7 @@ export const createApp = (): Express => {
   app.use('/api/v1/pass-through', passThroughRouter);
   app.use('/api/v1/todo', todoRouter);
   app.use('/api/v1/notifications', notificationRouter);
+  app.use('/api/v1/imports', importRouter);
 
 
   // 404 Handler
