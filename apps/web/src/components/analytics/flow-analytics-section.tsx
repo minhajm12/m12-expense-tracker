@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useState, useEffect, useMemo, useCallback } from 'react';
+import React, { useState, useEffect, useMemo, useCallback, useRef } from 'react';
 import {
   Activity,
   AlertCircle,
@@ -10,6 +10,7 @@ import {
   RefreshCw,
   TrendingDown,
   TrendingUp,
+  X,
 } from 'lucide-react';
 import {
   LineChart,
@@ -33,12 +34,9 @@ import { Button } from '@/components/ui/button';
 import { Badge } from '@/components/ui/badge';
 import { Skeleton } from '@/components/ui/skeleton';
 import {
-  Select,
-  SelectContent,
-  SelectItem,
-  SelectTrigger,
-  SelectValue,
-} from '@/components/ui/select';
+  CategoryMultiSelect,
+  CategoryMultiSelectOption,
+} from '@/components/ui/category-multi-select';
 import {
   ChartConfig,
   ChartContainer,
@@ -77,7 +75,9 @@ export function FlowAnalyticsSection({ type, defaultMonth }: FlowAnalyticsSectio
   });
 
   const [comparePrevYear, setComparePrevYear] = useState<boolean>(false);
-  const [selectedCategoryId, setSelectedCategoryId] = useState<string>('all');
+  const [selectedCategoryIds, setSelectedCategoryIds] = useState<string[]>([]);
+  const [knownOptions, setKnownOptions] = useState<CategoryMultiSelectOption[]>([]);
+  const [availableYears, setAvailableYears] = useState<number[]>([currentYear, currentYear - 1]);
   const [showOverlaySeries, setShowOverlaySeries] = useState<boolean>(false);
   const [hiddenTotalKeys, setHiddenTotalKeys] = useState<Set<string>>(new Set());
   const [hiddenCategoryKeys, setHiddenCategoryKeys] = useState<Set<string>>(new Set());
@@ -85,8 +85,15 @@ export function FlowAnalyticsSection({ type, defaultMonth }: FlowAnalyticsSectio
   const [data, setData] = useState<TrendAnalyticsResponse | null>(null);
   const [loading, setLoading] = useState<boolean>(true);
   const [error, setError] = useState<string | null>(null);
+  const requestIdRef = useRef(0);
 
   const endpoint = isIncome ? '/api/v1/reports/income-trends' : '/api/v1/reports/expense-trends';
+
+  const sortedCategoryIds = useMemo(
+    () => [...selectedCategoryIds].sort(),
+    [selectedCategoryIds]
+  );
+  const categoryParam = sortedCategoryIds.join(',');
 
   const queryUrl = useMemo(() => {
     const params = new URLSearchParams();
@@ -102,24 +109,29 @@ export function FlowAnalyticsSection({ type, defaultMonth }: FlowAnalyticsSectio
       params.set('startDate', filter.startDate);
       params.set('endDate', filter.endDate);
     }
-    if (selectedCategoryId && selectedCategoryId !== 'all') {
-      params.set('category', selectedCategoryId);
+    if (categoryParam) {
+      params.set('categories', categoryParam);
     }
     params.set('limit', '6');
     return `${getApiUrl()}${endpoint}?${params.toString()}`;
-  }, [endpoint, filter, comparePrevYear, selectedCategoryId]);
+  }, [endpoint, filter, comparePrevYear, categoryParam]);
 
   const fetchTrends = useCallback(
     async (forceNetwork = false) => {
+      const requestId = ++requestIdRef.current;
       const cached = getCachedData<TrendAnalyticsResponse>(queryUrl);
       if (cached) {
         setData(cached.data);
+        if (cached.data.allCategoryOptions) setKnownOptions(cached.data.allCategoryOptions);
+        if (cached.data.availableYears?.length) setAvailableYears(cached.data.availableYears);
         setError(null);
         if (!forceNetwork && !cached.isStale) {
           setLoading(false);
           return;
         }
       } else {
+        // Clear previous response immediately so stale totals/titles never appear under a new selection
+        setData(null);
         setLoading(true);
         setError(null);
       }
@@ -135,16 +147,22 @@ export function FlowAnalyticsSection({ type, defaultMonth }: FlowAnalyticsSectio
             force: forceNetwork,
           }
         );
+        if (requestId !== requestIdRef.current) return;
         if (result) {
           setData(result);
+          if (result.allCategoryOptions) setKnownOptions(result.allCategoryOptions);
+          if (result.availableYears?.length) setAvailableYears(result.availableYears);
           setError(null);
         }
       } catch (err: any) {
+        if (requestId !== requestIdRef.current) return;
         if (!cached) {
           setError(err?.message || `Failed to load ${type} trend analytics`);
         }
       } finally {
-        setLoading(false);
+        if (requestId === requestIdRef.current) {
+          setLoading(false);
+        }
       }
     },
     [queryUrl, type]
@@ -234,6 +252,28 @@ export function FlowAnalyticsSection({ type, defaultMonth }: FlowAnalyticsSectio
     return { categoryChartConfig: config, categorySeriesMeta: meta, categoryChartData: rows };
   }, [data?.categories, data?.series]);
 
+  const categoryOptions = useMemo<CategoryMultiSelectOption[]>(() => {
+    const base = data?.allCategoryOptions?.length ? data.allCategoryOptions : knownOptions;
+    const selectedSet = new Set(selectedCategoryIds);
+    return base.filter((opt) => opt.isEnabled || opt.hasData || selectedSet.has(opt.id));
+  }, [data?.allCategoryOptions, knownOptions, selectedCategoryIds]);
+
+  const selectedNames = useMemo(() => {
+    const optMap = new Map(categoryOptions.map((o) => [o.id, o.name]));
+    return selectedCategoryIds.map((id) => optMap.get(id)).filter((n): n is string => Boolean(n));
+  }, [categoryOptions, selectedCategoryIds]);
+
+  const isFiltered = selectedCategoryIds.length > 0;
+  const isSingleSelected = selectedCategoryIds.length === 1;
+  const isMultiSelected = selectedCategoryIds.length > 1;
+  const selectedLabel =
+    selectedCategoryIds.length === 0
+      ? 'All Categories'
+      : selectedCategoryIds.length === 1
+      ? data?.selectedCategory?.name || selectedNames[0] || '1 Category'
+      : `${selectedCategoryIds.length} Categories Selected`;
+  const selectedTooltip = selectedNames.length > 0 ? selectedNames.join(', ') : selectedLabel;
+
   const hasTotalData = useMemo(() => {
     if (!totalChartData.length) return false;
     return totalChartData.some((d) => d.total > 0 || d.gross > 0 || d.refunds > 0 || d.comparisonTotal > 0);
@@ -309,43 +349,44 @@ export function FlowAnalyticsSection({ type, defaultMonth }: FlowAnalyticsSectio
           <div className="flex flex-col xl:flex-row xl:items-center justify-between gap-3 pt-2 border-t border-border/60">
             <AnalyticsFilterBar
               value={filter}
-              availableYears={data?.availableYears || [currentYear, currentYear - 1]}
+              availableYears={availableYears}
               onChange={(next) => {
                 setFilter(next);
                 if (next.mode !== 'year') setComparePrevYear(false);
               }}
             />
 
-            {/* Category filter */}
+            {/* Reusable Multi-Category filter */}
             <div className="flex items-center gap-2 flex-wrap">
               <span className="text-[11px] font-semibold uppercase tracking-wider text-muted-foreground">
                 Category:
               </span>
-              <Select
-                value={selectedCategoryId}
-                onValueChange={(val) => {
-                  setSelectedCategoryId(val);
+              <CategoryMultiSelect
+                options={categoryOptions}
+                selectedIds={selectedCategoryIds}
+                onChange={(nextIds) => {
+                  setSelectedCategoryIds(nextIds);
                   setHiddenCategoryKeys(new Set());
                 }}
-              >
-                <SelectTrigger className="h-8 w-[190px] text-xs font-medium">
-                  <Layers className="h-3.5 w-3.5 mr-1.5 text-muted-foreground shrink-0" />
-                  <SelectValue placeholder="All Categories" />
-                </SelectTrigger>
-                <SelectContent>
-                  <SelectItem value="all" className="text-xs font-medium">
-                    All Categories (Top 6 Trend)
-                  </SelectItem>
-                  {(data?.allCategoryOptions || [])
-                    .filter((opt) => opt.hasData || opt.id === selectedCategoryId)
-                    .map((opt) => (
-                      <SelectItem key={opt.id} value={opt.id} className="text-xs">
-                        {opt.name}
-                        {!opt.isEnabled ? ' (Disabled)' : ''}
-                      </SelectItem>
-                    ))}
-                </SelectContent>
-              </Select>
+                allLabel="All Categories"
+                align="end"
+                className="w-full xsm:w-[205px]"
+              />
+              {isFiltered && (
+                <Button
+                  type="button"
+                  variant="ghost"
+                  size="sm"
+                  onClick={() => {
+                    setSelectedCategoryIds([]);
+                    setHiddenCategoryKeys(new Set());
+                  }}
+                  className="h-8 px-2 text-xs text-muted-foreground hover:text-foreground gap-1"
+                >
+                  <X className="h-3.5 w-3.5" />
+                  Clear Filter
+                </Button>
+              )}
             </div>
           </div>
         </CardHeader>
@@ -562,9 +603,9 @@ export function FlowAnalyticsSection({ type, defaultMonth }: FlowAnalyticsSectio
                       ) : (
                         <TrendingDown className="h-4 w-4 text-[#8B5CF6] shrink-0" />
                       )}
-                      <span className="truncate">
+                      <span className="truncate" title={selectedTooltip}>
                         {isIncome ? 'Total Income Trend' : 'Total Expense Trend'}
-                        {data?.selectedCategory ? ` — ${data.selectedCategory.name}` : ''}
+                        {isFiltered ? ` — ${selectedLabel}` : ''}
                       </span>
                     </h3>
                     <p className="text-[11px] text-muted-foreground mt-0.5">
@@ -599,9 +640,26 @@ export function FlowAnalyticsSection({ type, defaultMonth }: FlowAnalyticsSectio
                 {loading && !data ? (
                   <Skeleton className="h-[260px] w-full rounded-lg" />
                 ) : !hasTotalData ? (
-                  <div className="h-[260px] flex flex-col items-center justify-center text-muted-foreground text-xs border border-dashed border-border/70 rounded-lg">
-                    <Activity className="h-7 w-7 mb-2 opacity-30 text-[#8B5CF6]" />
-                    No {type} data recorded for this filter
+                  <div className="h-[260px] flex flex-col items-center justify-center text-muted-foreground text-xs border border-dashed border-border/70 rounded-lg gap-2 px-4 text-center">
+                    <Activity className="h-7 w-7 opacity-30 text-[#8B5CF6]" />
+                    <span>
+                      No {type} data recorded for {isFiltered ? selectedLabel : 'this filter'}
+                    </span>
+                    {isFiltered && (
+                      <Button
+                        type="button"
+                        variant="outline"
+                        size="sm"
+                        onClick={() => {
+                          setSelectedCategoryIds([]);
+                          setHiddenCategoryKeys(new Set());
+                        }}
+                        className="h-7 text-xs gap-1"
+                      >
+                        <X className="h-3 w-3" />
+                        Clear Filter
+                      </Button>
+                    )}
                   </div>
                 ) : (
                   <ChartContainer config={totalChartConfig} className="h-[260px] sm:h-[280px] w-full aspect-auto">
@@ -718,23 +776,29 @@ export function FlowAnalyticsSection({ type, defaultMonth }: FlowAnalyticsSectio
                         {isIncome ? 'Income Category Trend' : 'Expense Category Trend'}
                       </span>
                     </h3>
-                    <p className="text-[11px] text-muted-foreground mt-0.5">
-                      {data?.selectedCategory
-                        ? `Isolated trend for ${data.selectedCategory.name}`
+                    <p className="text-[11px] text-muted-foreground mt-0.5 truncate" title={selectedTooltip}>
+                      {isSingleSelected
+                        ? `Isolated trend for ${selectedLabel}`
+                        : isMultiSelected
+                        ? `Showing selected categories: ${selectedTooltip}`
                         : data && data.totalCategoriesWithData > data.shownCategoriesCount
                         ? `Showing top ${data.shownCategoriesCount} of ${data.totalCategoriesWithData} active categories`
                         : 'Click legend items to show/hide categories'}
                     </p>
                   </div>
-                  {selectedCategoryId !== 'all' && (
+                  {isFiltered && (
                     <Button
                       type="button"
                       size="sm"
                       variant="ghost"
-                      onClick={() => setSelectedCategoryId('all')}
-                      className="h-7 text-[11px] px-2 text-muted-foreground hover:text-foreground shrink-0"
+                      onClick={() => {
+                        setSelectedCategoryIds([]);
+                        setHiddenCategoryKeys(new Set());
+                      }}
+                      className="h-7 text-[11px] px-2 text-muted-foreground hover:text-foreground shrink-0 gap-1"
                     >
-                      Show Top Categories
+                      <X className="h-3 w-3" />
+                      Clear Filter
                     </Button>
                   )}
                 </div>
@@ -792,8 +856,8 @@ export function FlowAnalyticsSection({ type, defaultMonth }: FlowAnalyticsSectio
                           dataKey={cat.token}
                           name={cat.token}
                           stroke={`var(--color-${cat.token})`}
-                          strokeWidth={selectedCategoryId !== 'all' ? 2.5 : 2}
-                          dot={{ r: totalChartData.length <= 15 && selectedCategoryId !== 'all' ? 3 : 0 }}
+                          strokeWidth={isSingleSelected ? 2.5 : 2}
+                          dot={{ r: totalChartData.length <= 15 && isSingleSelected ? 3 : 0 }}
                           activeDot={{ r: 4 }}
                           hide={hiddenCategoryKeys.has(cat.token)}
                         />
@@ -815,7 +879,9 @@ export function FlowAnalyticsSection({ type, defaultMonth }: FlowAnalyticsSectio
                     Monthly {isIncome ? 'Income' : 'Expense'} Comparison ({filter.year - 1} vs {filter.year})
                   </h3>
                   <p className="text-[11px] text-muted-foreground mt-0.5">
-                    Calendar month-by-month comparison across selected years
+                    {isFiltered
+                      ? `Calendar month-by-month comparison for ${selectedTooltip}`
+                      : 'Calendar month-by-month comparison across selected years'}
                   </p>
                 </div>
                 {data?.summary.comparisonTotal !== undefined && (

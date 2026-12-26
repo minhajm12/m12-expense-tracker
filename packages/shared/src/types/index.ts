@@ -1551,12 +1551,14 @@ export interface TrendAnalyticsResponse {
   endDate: string;
   rangeLabel: string;
   selectedCategory: { id: string; name: string } | null;
+  selectedCategories: Array<{ id: string; name: string }>;
   availableYears: number[];
   categories: AnalyticsCategoryMeta[];
   allCategoryOptions: Array<{
     id: string;
     name: string;
     color: string;
+    icon?: string;
     isEnabled: boolean;
     hasData: boolean;
   }>;

@@ -184,6 +184,27 @@ export const updateExpenseCategories = async (
   }
 };
 
+function parseCategoryListParam(raw: unknown): string[] {
+  const values: string[] = [];
+  if (typeof raw === 'string') {
+    values.push(raw);
+  } else if (Array.isArray(raw)) {
+    for (const item of raw) {
+      if (typeof item === 'string') values.push(item);
+    }
+  }
+  const unique = new Set<string>();
+  for (const val of values) {
+    for (const part of val.split(',')) {
+      const trimmed = part.trim();
+      if (trimmed && trimmed.toLowerCase() !== 'all') {
+        unique.add(trimmed);
+      }
+    }
+  }
+  return Array.from(unique).slice(0, 100);
+}
+
 function parseTrendQuery(query: Request['query']) {
   const rawMode = typeof query.mode === 'string' ? query.mode.toLowerCase() : 'year';
   const mode: AnalyticsTimeMode =
@@ -197,10 +218,13 @@ function parseTrendQuery(query: Request['query']) {
   const startDate = typeof query.startDate === 'string' ? query.startDate : undefined;
   const endDate = typeof query.endDate === 'string' ? query.endDate : undefined;
   const category = typeof query.category === 'string' ? query.category : undefined;
+  const categories = parseCategoryListParam(
+    query.categories ?? query.categoryIds ?? query.category
+  );
   const topLimit =
     typeof query.limit === 'string' && /^\d+$/.test(query.limit) ? parseInt(query.limit, 10) : undefined;
 
-  return { mode, year, compareYear, month, startDate, endDate, category, topLimit };
+  return { mode, year, compareYear, month, startDate, endDate, category, categories, topLimit };
 }
 
 export const getIncomeTrends = async (

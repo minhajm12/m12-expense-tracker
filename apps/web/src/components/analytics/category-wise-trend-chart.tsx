@@ -1,13 +1,13 @@
 'use client';
 
-import React, { useState, useEffect, useMemo, useCallback } from 'react';
+import React, { useState, useEffect, useMemo, useCallback, useRef } from 'react';
 import {
   Activity,
   AlertCircle,
-  Layers,
   RefreshCw,
   TrendingDown,
   TrendingUp,
+  X,
 } from 'lucide-react';
 import { LineChart, Line, CartesianGrid, XAxis, YAxis } from 'recharts';
 import { TrendAnalyticsResponse, formatDateToInput } from '@finora/shared';
@@ -19,12 +19,9 @@ import { Button } from '@/components/ui/button';
 import { Badge } from '@/components/ui/badge';
 import { Skeleton } from '@/components/ui/skeleton';
 import {
-  Select,
-  SelectContent,
-  SelectItem,
-  SelectTrigger,
-  SelectValue,
-} from '@/components/ui/select';
+  CategoryMultiSelect,
+  CategoryMultiSelectOption,
+} from '@/components/ui/category-multi-select';
 import {
   ChartConfig,
   ChartContainer,
@@ -65,18 +62,29 @@ export function CategoryWiseTrendChart({
     endDate: todayStr,
   });
 
-  const [selectedCategoryId, setSelectedCategoryId] = useState<string>('all');
+  const [selectedCategoryIds, setSelectedCategoryIds] = useState<string[]>([]);
   const [hiddenKeys, setHiddenKeys] = useState<Set<string>>(new Set());
+  const [knownOptions, setKnownOptions] = useState<CategoryMultiSelectOption[]>([]);
+  const [availableYears, setAvailableYears] = useState<number[]>([currentYear, currentYear - 1]);
 
   const [data, setData] = useState<TrendAnalyticsResponse | null>(null);
   const [loading, setLoading] = useState<boolean>(true);
   const [error, setError] = useState<string | null>(null);
+  const requestIdRef = useRef(0);
 
   // When switching between Expense and Income, reset category selection so lists never mix
   useEffect(() => {
-    setSelectedCategoryId('all');
+    setSelectedCategoryIds([]);
+    setKnownOptions([]);
     setHiddenKeys(new Set());
+    setData(null);
   }, [activeType]);
+
+  const sortedCategoryIds = useMemo(
+    () => [...selectedCategoryIds].sort(),
+    [selectedCategoryIds]
+  );
+  const categoryParam = sortedCategoryIds.join(',');
 
   const queryUrl = useMemo(() => {
     const params = new URLSearchParams();
@@ -90,24 +98,29 @@ export function CategoryWiseTrendChart({
       params.set('startDate', filter.startDate);
       params.set('endDate', filter.endDate);
     }
-    if (selectedCategoryId && selectedCategoryId !== 'all') {
-      params.set('category', selectedCategoryId);
+    if (categoryParam) {
+      params.set('categories', categoryParam);
     }
     params.set('limit', '6');
     return `${getApiUrl()}/api/v1/reports/category-trends?${params.toString()}`;
-  }, [activeType, filter, selectedCategoryId]);
+  }, [activeType, filter, categoryParam]);
 
   const fetchTrends = useCallback(
     async (forceNetwork = false) => {
+      const requestId = ++requestIdRef.current;
       const cached = getCachedData<TrendAnalyticsResponse>(queryUrl);
       if (cached) {
         setData(cached.data);
+        if (cached.data.allCategoryOptions) setKnownOptions(cached.data.allCategoryOptions);
+        if (cached.data.availableYears?.length) setAvailableYears(cached.data.availableYears);
         setError(null);
         if (!forceNetwork && !cached.isStale) {
           setLoading(false);
           return;
         }
       } else {
+        // Clear previous selection's data immediately so stale figures never display under a new filter
+        setData(null);
         setLoading(true);
         setError(null);
       }
@@ -123,16 +136,22 @@ export function CategoryWiseTrendChart({
             force: forceNetwork,
           }
         );
+        if (requestId !== requestIdRef.current) return;
         if (result) {
           setData(result);
+          if (result.allCategoryOptions) setKnownOptions(result.allCategoryOptions);
+          if (result.availableYears?.length) setAvailableYears(result.availableYears);
           setError(null);
         }
       } catch (err: any) {
+        if (requestId !== requestIdRef.current) return;
         if (!cached) {
           setError(err?.message || 'Failed to load category trend chart');
         }
       } finally {
-        setLoading(false);
+        if (requestId === requestIdRef.current) {
+          setLoading(false);
+        }
       }
     },
     [queryUrl]
@@ -156,12 +175,26 @@ export function CategoryWiseTrendChart({
     });
   };
 
+  const categoryOptions = useMemo<CategoryMultiSelectOption[]>(() => {
+    const base = data?.allCategoryOptions?.length ? data.allCategoryOptions : knownOptions;
+    return base;
+  }, [data?.allCategoryOptions, knownOptions]);
+
+  const selectedNames = useMemo(() => {
+    const optMap = new Map(categoryOptions.map((o) => [o.id, o.name]));
+    return selectedCategoryIds.map((id) => optMap.get(id)).filter((n): n is string => Boolean(n));
+  }, [categoryOptions, selectedCategoryIds]);
+
+  const isFiltered = selectedCategoryIds.length > 0;
+  const isSingleSelected = selectedCategoryIds.length === 1;
+  const isMultiSelected = selectedCategoryIds.length > 1;
+
   const { chartConfig, seriesMeta, chartData } = useMemo(() => {
     const cats = data?.categories || [];
     const config: ChartConfig = {};
 
     // Single category selected -> render crisp primary purple accent line
-    if (selectedCategoryId !== 'all' && data?.selectedCategory) {
+    if (isSingleSelected && data?.selectedCategory) {
       const singleColor = '#8B5CF6';
       config.selected = {
         label: data.selectedCategory.name,
@@ -181,6 +214,7 @@ export function CategoryWiseTrendChart({
             token: 'selected',
             color: singleColor,
             isEnabled: cats[0]?.isEnabled ?? true,
+            isCombined: false,
           },
         ],
         chartData: rows,
@@ -200,19 +234,36 @@ export function CategoryWiseTrendChart({
         token,
         color,
         isEnabled: cat.isEnabled,
+        isCombined: false,
       };
     });
+
+    // When 2+ categories are selected, also plot the non-double-counted combined total series
+    if (isMultiSelected && cats.length > 1) {
+      config.combinedTotal = {
+        label: 'Combined Total',
+        color: '#8B5CF6',
+      };
+      meta.unshift({
+        id: '__combined__',
+        name: 'Combined Total',
+        token: 'combinedTotal',
+        color: '#8B5CF6',
+        isEnabled: true,
+        isCombined: true,
+      });
+    }
 
     const rows = (data?.series || []).map((pt) => {
       const row: Record<string, string | number> = { label: pt.label, key: pt.key };
       for (const m of meta) {
-        row[m.token] = pt.categories[m.id] ?? 0;
+        row[m.token] = m.isCombined ? pt.total : pt.categories[m.id] ?? 0;
       }
       return row;
     });
 
     return { chartConfig: config, seriesMeta: meta, chartData: rows };
-  }, [data, selectedCategoryId]);
+  }, [data, isSingleSelected, isMultiSelected]);
 
   const hasChartData = useMemo(() => {
     if (!chartData.length || !seriesMeta.length) return false;
@@ -222,7 +273,14 @@ export function CategoryWiseTrendChart({
   }, [chartData, seriesMeta]);
 
   const xAxisInterval = chartData.length > 24 ? Math.ceil(chartData.length / 12) - 1 : chartData.length > 14 ? 1 : 0;
-  const selectedLabel = data?.selectedCategory?.name || 'All Categories';
+  const selectedLabel =
+    selectedCategoryIds.length === 0
+      ? 'All Categories'
+      : selectedCategoryIds.length === 1
+      ? data?.selectedCategory?.name || selectedNames[0] || '1 Category'
+      : `${selectedCategoryIds.length} Categories Selected`;
+  const selectedTooltip =
+    selectedNames.length > 0 ? selectedNames.join(', ') : selectedLabel;
 
   return (
     <Card className="w-full border-border bg-card shadow-sm rounded-2xl overflow-hidden">
@@ -232,8 +290,10 @@ export function CategoryWiseTrendChart({
             <div className="flex items-center gap-2 flex-wrap">
               <Activity className="h-5 w-5 text-[#8B5CF6] shrink-0" />
               <CardTitle className="text-base sm:text-lg font-bold tracking-tight text-foreground">
-                {selectedCategoryId !== 'all' && data?.selectedCategory
-                  ? `${data.selectedCategory.name} — ${isIncome ? 'Income' : 'Expense'} Trend`
+                {isSingleSelected
+                  ? `${selectedLabel} — ${isIncome ? 'Income' : 'Expense'} Trend`
+                  : isMultiSelected
+                  ? `${selectedCategoryIds.length} Categories — ${isIncome ? 'Income' : 'Expense'} Trend`
                   : `Category Wise ${isIncome ? 'Income' : 'Expense'} Trend`}
               </CardTitle>
               {data?.rangeLabel && (
@@ -251,10 +311,12 @@ export function CategoryWiseTrendChart({
               )}
             </div>
             <CardDescription className="text-xs mt-1">
-              {selectedCategoryId !== 'all'
+              {isSingleSelected
                 ? `Historical ${isIncome ? 'income' : 'net spending'} trajectory for ${selectedLabel} (${isIncome ? 'excludes refunds' : 'net of linked refunds'}).`
+                : isMultiSelected
+                ? `Combined ${isIncome ? 'income' : 'net spending'} and individual lines for: ${selectedTooltip} (${isIncome ? 'excludes refunds' : 'net of linked refunds'}).`
                 : data && data.totalCategoriesWithData > data.shownCategoriesCount
-                ? `Showing top ${data.shownCategoriesCount} of ${data.totalCategoriesWithData} categories with activity. Select an individual category to isolate its complete history.`
+                ? `Showing top ${data.shownCategoriesCount} of ${data.totalCategoriesWithData} categories with activity. Select one or more categories to isolate their history.`
                 : `Interactive multi-category ${isIncome ? 'income' : 'net spending'} comparison. Click legend labels to toggle individual series.`}
             </CardDescription>
           </div>
@@ -304,37 +366,39 @@ export function CategoryWiseTrendChart({
                 </button>
               </div>
 
-              {/* Category Selector */}
-              <Select
-                value={selectedCategoryId}
-                onValueChange={(val) => {
-                  setSelectedCategoryId(val);
+              {/* Reusable Multi-Category Selector */}
+              <CategoryMultiSelect
+                options={categoryOptions}
+                selectedIds={selectedCategoryIds}
+                onChange={(nextIds) => {
+                  setSelectedCategoryIds(nextIds);
                   setHiddenKeys(new Set());
                 }}
-              >
-                <SelectTrigger className="h-8 w-[210px] text-xs font-medium">
-                  <Layers className="h-3.5 w-3.5 mr-1.5 text-muted-foreground shrink-0" />
-                  <SelectValue placeholder="All Categories" />
-                </SelectTrigger>
-                <SelectContent>
-                  <SelectItem value="all" className="text-xs font-medium">
-                    All Categories (Top 6)
-                  </SelectItem>
-                  {(data?.allCategoryOptions || []).map((opt) => (
-                    <SelectItem key={opt.id} value={opt.id} className="text-xs">
-                      {opt.name}
-                      {!opt.isEnabled ? ' (Disabled)' : ''}
-                      {!opt.hasData ? ' — No data' : ''}
-                    </SelectItem>
-                  ))}
-                </SelectContent>
-              </Select>
+                allLabel="All Categories"
+                showNoDataHint={true}
+                className="w-full xsm:w-[215px]"
+              />
+              {isFiltered && (
+                <Button
+                  type="button"
+                  variant="ghost"
+                  size="sm"
+                  onClick={() => {
+                    setSelectedCategoryIds([]);
+                    setHiddenKeys(new Set());
+                  }}
+                  className="h-8 px-2 text-xs text-muted-foreground hover:text-foreground gap-1"
+                >
+                  <X className="h-3.5 w-3.5" />
+                  Clear Filter
+                </Button>
+              )}
             </div>
           </div>
 
           <AnalyticsFilterBar
             value={filter}
-            availableYears={data?.availableYears || [currentYear, currentYear - 1]}
+            availableYears={availableYears}
             showAllTime={true}
             onChange={(next) => setFilter(next)}
           />
@@ -419,13 +483,17 @@ export function CategoryWiseTrendChart({
 
             <div className="rounded-xl border border-border/70 bg-muted/20 p-3 min-w-0 col-span-2 sm:col-span-1">
               <span className="text-[10px] uppercase tracking-wider text-muted-foreground block">
-                Selected Category
+                {isMultiSelected ? 'Selected Categories' : 'Selected Category'}
               </span>
-              <span className="text-sm font-bold text-foreground block truncate mt-0.5">
+              <span className="text-sm font-bold text-foreground block truncate mt-0.5" title={selectedTooltip}>
                 {selectedLabel}
               </span>
-              <span className="text-[10px] text-muted-foreground block truncate">
-                {selectedCategoryId === 'all' && data.summary.highestCategory
+              <span className="text-[10px] text-muted-foreground block truncate" title={selectedTooltip}>
+                {isMultiSelected
+                  ? data.summary.highestCategory
+                    ? `Top: ${data.summary.highestCategory.name}`
+                    : selectedTooltip
+                  : !isFiltered && data.summary.highestCategory
                   ? `Top: ${data.summary.highestCategory.name}`
                   : isIncome
                   ? 'Income category'
@@ -464,14 +532,29 @@ export function CategoryWiseTrendChart({
             {loading && !data ? (
               <Skeleton className="h-[300px] sm:h-[340px] w-full rounded-lg" />
             ) : !hasChartData ? (
-              <div className="h-[280px] sm:h-[320px] flex flex-col items-center justify-center text-muted-foreground text-xs border border-dashed border-border/70 rounded-lg text-center px-4">
-                <Activity className="h-8 w-8 mb-2 opacity-30 text-[#8B5CF6]" />
+              <div className="h-[280px] sm:h-[320px] flex flex-col items-center justify-center text-muted-foreground text-xs border border-dashed border-border/70 rounded-lg text-center px-4 gap-2">
+                <Activity className="h-8 w-8 opacity-30 text-[#8B5CF6]" />
                 <p className="font-medium text-foreground/80">
                   No {isIncome ? 'income' : 'expense'} data for {selectedLabel}
                 </p>
-                <p className="text-[11px] text-muted-foreground mt-1">
-                  Try widening your time period filter or choosing another category.
+                <p className="text-[11px] text-muted-foreground">
+                  Try widening your time period filter or choosing different categories.
                 </p>
+                {isFiltered && (
+                  <Button
+                    type="button"
+                    variant="outline"
+                    size="sm"
+                    onClick={() => {
+                      setSelectedCategoryIds([]);
+                      setHiddenKeys(new Set());
+                    }}
+                    className="h-7 text-xs gap-1 mt-1"
+                  >
+                    <X className="h-3 w-3" />
+                    Clear Filter
+                  </Button>
+                )}
               </div>
             ) : (
               <ChartContainer
@@ -519,10 +602,11 @@ export function CategoryWiseTrendChart({
                       dataKey={series.token}
                       name={series.token}
                       stroke={`var(--color-${series.token})`}
-                      strokeWidth={selectedCategoryId !== 'all' ? 2.75 : 2}
+                      strokeWidth={series.isCombined ? 2.75 : isSingleSelected ? 2.75 : 2}
+                      strokeDasharray={series.isCombined ? '5 4' : undefined}
                       dot={{
                         r:
-                          selectedCategoryId !== 'all' && chartData.length <= 24
+                          (series.isCombined || isSingleSelected) && chartData.length <= 24
                             ? 3.5
                             : 0,
                         fill: `var(--color-${series.token})`,

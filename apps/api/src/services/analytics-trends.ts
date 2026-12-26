@@ -46,7 +46,8 @@ export interface TrendAnalyticsParams {
   month?: string; // YYYY-MM
   startDate?: string; // YYYY-MM-DD
   endDate?: string; // YYYY-MM-DD
-  category?: string; // 'all' | categoryId | 'uncategorized' | categoryName
+  category?: string; // 'all' | categoryId | 'uncategorized' | categoryName (legacy single or comma-separated)
+  categories?: string[]; // [] = All Categories; non-empty = filter strictly to these category IDs/names
   compareYear?: number;
   topLimit?: number;
 }
@@ -508,26 +509,71 @@ export async function getTrendAnalytics(params: TrendAnalyticsParams): Promise<T
       : [];
   const configuredSet = new Set(configuredNames.map((n: string) => n.trim().toLowerCase()));
 
-  // Resolve selected category filter (supports 'all', id, 'uncategorized', or name)
-  let selectedCategory: { id: string; name: string } | null = null;
-  if (params.category && params.category.trim() && params.category.trim().toLowerCase() !== 'all') {
-    const rawCat = params.category.trim();
+  // Resolve selected category filter (supports empty/'all', single category, or multi-category IDs/names)
+  const rawCategoryTokens: string[] = [];
+  if (Array.isArray(params.categories) && params.categories.length > 0) {
+    rawCategoryTokens.push(...params.categories);
+  } else if (params.category && params.category.trim()) {
+    rawCategoryTokens.push(...params.category.split(','));
+  }
+
+  const normalizedTokens = Array.from(
+    new Set(
+      rawCategoryTokens
+        .map((t) => t.trim())
+        .filter((t) => t.length > 0 && t.toLowerCase() !== 'all')
+    )
+  ).slice(0, 100);
+
+  const resolvedSelectedMap = new Map<string, { id: string; name: string }>();
+  const unmatchedObjectIds: mongoose.Types.ObjectId[] = [];
+
+  for (const rawCat of normalizedTokens) {
     if (rawCat.toLowerCase() === 'uncategorized') {
-      selectedCategory = { id: 'uncategorized', name: 'Uncategorized' };
+      resolvedSelectedMap.set('uncategorized', { id: 'uncategorized', name: 'Uncategorized' });
     } else if (catById.has(rawCat)) {
       const m = catById.get(rawCat)!;
-      selectedCategory = { id: m.id, name: m.name };
+      resolvedSelectedMap.set(m.id, { id: m.id, name: m.name });
     } else {
       const byNameId = catIdByLowerName.get(rawCat.toLowerCase());
       if (byNameId && catById.has(byNameId)) {
         const m = catById.get(byNameId)!;
-        selectedCategory = { id: m.id, name: m.name };
+        resolvedSelectedMap.set(m.id, { id: m.id, name: m.name });
+      } else if (mongoose.Types.ObjectId.isValid(rawCat) && rawCat.length === 24) {
+        unmatchedObjectIds.push(new mongoose.Types.ObjectId(rawCat));
+        resolvedSelectedMap.set(rawCat, { id: rawCat, name: rawCat });
       } else {
         // Unknown or deleted legacy category name: return clean empty match instead of crashing
-        selectedCategory = { id: rawCat, name: rawCat };
+        resolvedSelectedMap.set(rawCat, { id: rawCat, name: rawCat });
       }
     }
   }
+
+  // Enforce ownership & transaction-type isolation for any unmatched ObjectIds
+  if (unmatchedObjectIds.length > 0) {
+    const forbiddenCat = await Category.findOne({
+      _id: { $in: unmatchedObjectIds },
+      $or: [{ userId: { $ne: userId } }, { type: { $ne: type } }],
+    })
+      .select('_id')
+      .lean();
+    if (forbiddenCat) {
+      throw new AppError(
+        `One or more selected categories do not belong to your account's ${type} categories.`,
+        400,
+        'INVALID_CATEGORY_FILTER'
+      );
+    }
+  }
+
+  const selectedCategories = Array.from(resolvedSelectedMap.values()).sort((a, b) =>
+    a.id.localeCompare(b.id)
+  );
+  const selectedCategoryIdSet =
+    selectedCategories.length > 0 ? new Set(selectedCategories.map((c) => c.id)) : null;
+  // Backward-compatible single category field (populated only when exactly one category is selected)
+  const selectedCategory: { id: string; name: string } | null =
+    selectedCategories.length === 1 ? selectedCategories[0] : null;
 
   // Resolve date range and granularity
   let startStr: string;
@@ -681,7 +727,7 @@ export async function getTrendAnalytics(params: TrendAnalyticsParams): Promise<T
   for (const row of rows) {
     if (row.isUnlinkedCardRefund) {
       // Unlinked credit card refund reduces overall expense total, never arbitrarily assigned to a category
-      if (!selectedCategory) {
+      if (!selectedCategoryIdSet) {
         totalUnlinkedCardRefundCents += row.refundCents;
         const bKey = getBucketKeyForDateStr(row.dateStr, granularity);
         const bucket = bucketMap.get(bKey);
@@ -697,7 +743,7 @@ export async function getTrendAnalytics(params: TrendAnalyticsParams): Promise<T
 
     // Track all category metadata (for dropdown options)
     if (type === 'income' && row.isRefundTx) {
-      if (!selectedCategory) {
+      if (!selectedCategoryIdSet) {
         totalAllIncomingCents += row.grossCents;
         totalIncomeRefundsCents += row.grossCents;
         const bKey = getBucketKeyForDateStr(row.dateStr, granularity);
@@ -725,8 +771,8 @@ export async function getTrendAnalytics(params: TrendAnalyticsParams): Promise<T
     cStat.netCents += row.netCents;
     cStat.count += row.count;
 
-    // Filter series & summary by selectedCategory if specified
-    if (selectedCategory && catMeta.id !== selectedCategory.id) {
+    // Filter series & summary by selectedCategories if specified
+    if (selectedCategoryIdSet && !selectedCategoryIdSet.has(catMeta.id)) {
       continue;
     }
 
@@ -763,7 +809,7 @@ export async function getTrendAnalytics(params: TrendAnalyticsParams): Promise<T
   if (compareYear) {
     for (const row of compareRows) {
       if (row.isUnlinkedCardRefund) {
-        if (!selectedCategory) {
+        if (!selectedCategoryIdSet) {
           compareUnlinkedCardRefundCents += row.refundCents;
           const m = row.dateStr.slice(5, 7);
           compareMonthCents.set(m, (compareMonthCents.get(m) || 0) - row.refundCents);
@@ -772,7 +818,7 @@ export async function getTrendAnalytics(params: TrendAnalyticsParams): Promise<T
       }
       if (type === 'income' && row.isRefundTx) continue;
       const catMeta = resolveCategoryId(row);
-      if (selectedCategory && catMeta.id !== selectedCategory.id) continue;
+      if (selectedCategoryIdSet && !selectedCategoryIdSet.has(catMeta.id)) continue;
 
       const m = row.dateStr.slice(5, 7);
       compareMonthCents.set(m, (compareMonthCents.get(m) || 0) + row.netCents);
@@ -807,8 +853,8 @@ export async function getTrendAnalytics(params: TrendAnalyticsParams): Promise<T
   }
 
   // Determine which categories appear as multi-line series
-  const displayedCats = selectedCategory
-    ? sortedCats.filter((c) => c.id === selectedCategory!.id)
+  const displayedCats = selectedCategoryIdSet
+    ? sortedCats.filter((c) => selectedCategoryIdSet.has(c.id))
     : sortedCats.slice(0, topLimit);
 
   const topCategoryIds = displayedCats.map((c) => c.id);
@@ -867,9 +913,7 @@ export async function getTrendAnalytics(params: TrendAnalyticsParams): Promise<T
   const averagePerBucket =
     series.length > 0 ? Math.round((grandTotal / series.length) * 100) / 100 : 0;
 
-  const activeCategoryMeta = selectedCategory
-    ? sortedCats.find((c) => c.id === selectedCategory!.id) || null
-    : sortedCats[0] || null;
+  const activeCategoryMeta = displayedCats[0] || null;
 
   const comparisonGrandTotalCents = compareYear
     ? type === 'expense'
@@ -891,6 +935,7 @@ export async function getTrendAnalytics(params: TrendAnalyticsParams): Promise<T
     id: c.id,
     name: c.name,
     color: c.color,
+    icon: c.icon,
     isEnabled: c.isEnabled,
     hasData: true,
   }));
@@ -902,6 +947,7 @@ export async function getTrendAnalytics(params: TrendAnalyticsParams): Promise<T
         id,
         name: c.name,
         color: c.color || '#71717A',
+        icon: c.icon,
         isEnabled: true,
         hasData: false,
       });
@@ -919,6 +965,7 @@ export async function getTrendAnalytics(params: TrendAnalyticsParams): Promise<T
     endDate: endStr,
     rangeLabel,
     selectedCategory,
+    selectedCategories,
     availableYears: bounds.availableYears,
     categories: displayedCats,
     allCategoryOptions,
@@ -930,7 +977,7 @@ export async function getTrendAnalytics(params: TrendAnalyticsParams): Promise<T
       total: grandTotal,
       gross: fromCents(totalGrossCents),
       refunds: fromCents(totalRefundCents),
-      unlinkedRefunds: fromCents(unlinkedRefundCents),
+      unlinkedRefunds: selectedCategoryIdSet ? 0 : fromCents(unlinkedRefundCents),
       activeTotal: type === 'income' ? fromCents(totalActiveCents) : undefined,
       allIncoming: type === 'income' ? fromCents(totalAllIncomingCents) : undefined,
       averagePerMonth,
