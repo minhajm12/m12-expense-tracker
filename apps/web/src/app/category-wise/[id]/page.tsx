@@ -24,9 +24,11 @@ import {
   TrendingUp,
   Receipt,
   Minus,
+  Pencil,
 } from 'lucide-react';
 import { formatCurrency, formatDateToInput, CategoryMonthlyComparison } from '@finora/shared';
 import { useDataSync } from '@/lib/data-sync';
+import { EditTransactionDialog } from '@/components/transactions/edit-transaction-modal';
 
 function formatDate(dateStr: string) {
   try {
@@ -100,6 +102,8 @@ export default function CategoryDetailsPage() {
   const [page, setPage] = useState(1);
   const [hasMore, setHasMore] = useState(false);
   const [totalCount, setTotalCount] = useState(0);
+  const [editingTxId, setEditingTxId] = useState<string | null>(null);
+  const [editingTxInitial, setEditingTxInitial] = useState<Partial<CategoryTransactionItem> | null>(null);
 
   // Sync state if URL query params change
   useEffect(() => {
@@ -569,22 +573,38 @@ export default function CategoryDetailsPage() {
                     </div>
                   </div>
 
-                  {/* Right: Amounts */}
-                  <div className="text-right shrink-0">
-                    <p
-                      className={`text-sm sm:text-base font-bold ${
-                        isIncome ? 'text-[#05A100]' : 'text-rose-500'
-                      }`}
-                    >
-                      {isIncome ? '+ ' : '- '}
-                      {formatCurrency(tx.netExpense !== undefined ? tx.netExpense : tx.amount)}
-                    </p>
-
-                    {tx.hasLinkedRefund && tx.refundAmount && (
-                      <p className="text-[11px] text-muted-foreground">
-                        Orig: {formatCurrency(tx.amount)} (-{formatCurrency(tx.refundAmount)})
+                  {/* Right: Amounts & Edit Action */}
+                  <div className="flex items-center gap-2 shrink-0">
+                    <div className="text-right">
+                      <p
+                        className={`text-sm sm:text-base font-bold ${
+                          isIncome ? 'text-[#05A100]' : 'text-rose-500'
+                        }`}
+                      >
+                        {isIncome ? '+ ' : '- '}
+                        {formatCurrency(tx.netExpense !== undefined ? tx.netExpense : tx.amount)}
                       </p>
-                    )}
+
+                      {tx.hasLinkedRefund && tx.refundAmount && (
+                        <p className="text-[11px] text-muted-foreground">
+                          Orig: {formatCurrency(tx.amount)} (-{formatCurrency(tx.refundAmount)})
+                        </p>
+                      )}
+                    </div>
+                    <Button
+                      type="button"
+                      variant="ghost"
+                      size="icon"
+                      className="h-8 w-8 text-muted-foreground hover:text-purple-400"
+                      title="Edit Transaction"
+                      aria-label={`Edit ${tx.title}`}
+                      onClick={() => {
+                        setEditingTxId(tx.id);
+                        setEditingTxInitial(tx);
+                      }}
+                    >
+                      <Pencil className="h-3.5 w-3.5" />
+                    </Button>
                   </div>
                 </Card>
               );
@@ -607,6 +627,22 @@ export default function CategoryDetailsPage() {
           </div>
         )}
       </div>
+
+      <EditTransactionDialog
+        open={Boolean(editingTxId)}
+        onOpenChange={(open) => {
+          if (!open) {
+            setEditingTxId(null);
+            setEditingTxInitial(null);
+          }
+        }}
+        transactionId={editingTxId}
+        initialTransaction={editingTxInitial as any}
+        onSuccess={() => {
+          fetchCategoryDetails(selectedMonth);
+          fetchTransactions(1, selectedMonth, false);
+        }}
+      />
     </div>
   );
 }

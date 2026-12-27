@@ -126,9 +126,14 @@ export async function getRefundableExpenses(
     ];
   }
 
-  // Find candidate expenses
+  // Find candidate expenses (lean + projected for minimal memory/serialization cost)
   const [expenses, total] = await Promise.all([
-    Transaction.find(query).sort({ date: -1, createdAt: -1 }).skip(skip).limit(limit),
+    Transaction.find(query)
+      .select('_id title amount date category paymentMethod merchantOrRecipient')
+      .sort({ date: -1, createdAt: -1 })
+      .skip(skip)
+      .limit(limit)
+      .lean(),
     Transaction.countDocuments(query),
   ]);
 
@@ -142,7 +147,9 @@ export async function getRefundableExpenses(
     userId,
     originalExpenseId: { $in: expenseIds },
     status: { $ne: TransactionStatus.CANCELLED },
-  });
+  })
+    .select('amount originalExpenseId')
+    .lean();
 
   const refundSumMap = new Map<string, number>();
   for (const r of allLinkedRefunds) {

@@ -1221,6 +1221,8 @@ export default function TransactionsPage() {
                                     className={`text-[10px] py-0 px-1.5 h-4 font-normal ${
                                       tx.refundClassification === 'linked_refund'
                                         ? 'border-emerald-500/40 text-emerald-600 dark:text-emerald-400 bg-emerald-500/10'
+                                        : tx.refundClassification === 'gpay_split_close'
+                                        ? 'border-purple-500/40 text-purple-600 dark:text-purple-400 bg-purple-500/10'
                                         : tx.refundClassification === 'purchase_cashback'
                                         ? 'border-blue-500/40 text-blue-600 dark:text-blue-400 bg-blue-500/10'
                                         : tx.refundClassification === 'unlinked_refund'
@@ -1230,6 +1232,8 @@ export default function TransactionsPage() {
                                   >
                                     {tx.refundClassification === 'linked_refund'
                                       ? 'Linked Refund'
+                                      : tx.refundClassification === 'gpay_split_close'
+                                      ? 'GPay Split Close'
                                       : tx.refundClassification === 'purchase_cashback'
                                       ? 'Purchase Cashback'
                                       : tx.refundClassification === 'unlinked_refund'
@@ -1267,7 +1271,9 @@ export default function TransactionsPage() {
                                 )}
                                 {isIncome &&
                                   (tx.refundClassification === 'unlinked_refund' ||
-                                    (tx.category === 'Refunds received' && !tx.originalExpenseId)) && (
+                                    ((tx.category?.trim().toLowerCase() === 'refunds received' ||
+                                      tx.category?.trim().toLowerCase() === 'gpay split close') &&
+                                      !tx.originalExpenseId)) && (
                                     <>
                                       <span>•</span>
                                       <button

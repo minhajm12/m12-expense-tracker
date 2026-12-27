@@ -10,6 +10,7 @@ import {
   AnalyticsCategoryMeta,
   DEFAULT_EXPENSE_CATEGORIES,
   DEFAULT_INCOME_CATEGORIES,
+  NON_PERSONAL_INCOME_CLASSIFICATIONS,
   RefundClassification,
   TransactionStatus,
   TransactionType,
@@ -168,14 +169,10 @@ function formatMonthLabel(year: number, month: number): string {
 function isRefundIncomeMatch() {
   return {
     $or: [
-      { category: { $regex: /^refunds received$/i } },
+      { category: { $regex: /^(refunds received|gpay split close)$/i } },
       {
         refundClassification: {
-          $in: [
-            RefundClassification.LINKED_REFUND,
-            RefundClassification.UNLINKED_REFUND,
-            RefundClassification.PURCHASE_CASHBACK,
-          ],
+          $in: [...NON_PERSONAL_INCOME_CLASSIFICATIONS],
         },
       },
     ],
@@ -224,16 +221,14 @@ async function runFlowAggregation(
         $addFields: {
           isRefundTx: {
             $or: [
-              { $eq: [{ $toLower: { $trim: { input: '$category' } } }, 'refunds received'] },
               {
                 $in: [
-                  '$refundClassification',
-                  [
-                    RefundClassification.LINKED_REFUND,
-                    RefundClassification.UNLINKED_REFUND,
-                    RefundClassification.PURCHASE_CASHBACK,
-                  ],
+                  { $toLower: { $trim: { input: '$category' } } },
+                  ['refunds received', 'gpay split close'],
                 ],
+              },
+              {
+                $in: ['$refundClassification', [...NON_PERSONAL_INCOME_CLASSIFICATIONS]],
               },
             ],
           },
@@ -942,7 +937,12 @@ export async function getTrendAnalytics(params: TrendAnalyticsParams): Promise<T
 
   for (const c of userCategories as any[]) {
     const id = c._id.toString();
-    if (!hasDataMap.has(id) && c.isEnabled !== false && c.name.trim().toLowerCase() !== 'refunds received') {
+    if (
+      !hasDataMap.has(id) &&
+      c.isEnabled !== false &&
+      c.name.trim().toLowerCase() !== 'refunds received' &&
+      c.name.trim().toLowerCase() !== 'gpay split close'
+    ) {
       allCategoryOptions.push({
         id,
         name: c.name,

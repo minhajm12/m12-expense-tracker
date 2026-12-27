@@ -43,43 +43,24 @@ import {
   Ban,
   XCircle,
   SkipForward,
+  Pencil,
 } from 'lucide-react';
 import {
   formatCurrency,
-  formatDateToInput,
-  parseDateInput,
+  formatRecurringFrequency,
+  estimateMonthlyRecurringAmount,
+  isSubMonthlyRecurring,
   TransactionType,
   RecurringFrequency,
+  RecurringRule,
   PaymentMethod,
   PaymentChannel,
-  DEFAULT_INCOME_CATEGORIES,
-  DEFAULT_EXPENSE_CATEGORIES,
-  DEFAULT_INVESTMENT_CATEGORIES,
 } from '@finora/shared';
 import { emitDataChange, useDataSync } from '@/lib/data-sync';
+import { cachedFetch } from '@/lib/api-cache';
+import { RecurringRuleDialog } from '@/components/recurring/recurring-rule-dialog';
 
-interface RecurringItem {
-  id: string;
-  title: string;
-  amount: number;
-  type: TransactionType;
-  category: string;
-  frequency: RecurringFrequency;
-  paymentMethod: PaymentMethod;
-  paymentChannel: PaymentChannel;
-  accountId?: string;
-  creditCardId?: string;
-  nextExecutionDate: string;
-  lastExecutedAt?: string;
-  notes?: string;
-  isActive: boolean;
-  status?: 'active' | 'completed' | 'cancelled';
-  isFlexibleDate?: boolean;
-  isLoggedForCurrentMonth?: boolean;
-  currentMonthCycleKey?: string;
-  currentMonthOccurrenceStatus?: 'DUE' | 'LOGGED' | 'SKIPPED';
-  currentMonthTransactionId?: string;
-}
+type RecurringItem = RecurringRule;
 
 export default function RecurringPage() {
   const { user } = useAuth();
@@ -87,8 +68,8 @@ export default function RecurringPage() {
   const [accounts, setAccounts] = useState<Array<{ id: string; accountName: string }>>([]);
   const [cards, setCards] = useState<Array<{ id: string; cardNickname: string }>>([]);
   const [loading, setLoading] = useState(true);
-  const [showAddModal, setShowAddModal] = useState(false);
-  const [submitting, setSubmitting] = useState(false);
+  const [showRuleModal, setShowRuleModal] = useState(false);
+  const [editingRule, setEditingRule] = useState<RecurringItem | null>(null);
   const [executingId, setExecutingId] = useState<string | null>(null);
 
   // Log Now Confirmation & Discount Modal State
@@ -104,48 +85,32 @@ export default function RecurringPage() {
   const [logCreditCardId, setLogCreditCardId] = useState('');
   const [logUpdateFuturePaymentSettings, setLogUpdateFuturePaymentSettings] = useState(false);
 
-  // Form State
-  const tomorrow = new Date();
-  tomorrow.setDate(tomorrow.getDate() + 1);
-
-  const [title, setTitle] = useState('');
-  const [amount, setAmount] = useState('');
-  const [type, setType] = useState<TransactionType>(TransactionType.EXPENSE);
-  const [category, setCategory] = useState('Utilities');
-  const [frequency, setFrequency] = useState<RecurringFrequency>(RecurringFrequency.MONTHLY);
-  const [paymentMethod, setPaymentMethod] = useState<PaymentMethod>(PaymentMethod.UPI);
-  const [paymentChannel, setPaymentChannel] = useState<PaymentChannel>(PaymentChannel.ONLINE);
-  const [selectedAccountId, setSelectedAccountId] = useState('');
-  const [selectedCardId, setSelectedCardId] = useState('');
-  const [nextExecutionDate, setNextExecutionDate] = useState(() => formatDateToInput(tomorrow));
-  const [notes, setNotes] = useState('');
-  const [isFlexibleDate, setIsFlexibleDate] = useState(false);
-
   const getApiUrl = () => process.env.NEXT_PUBLIC_API_URL || 'http://localhost:5000';
 
-  const fetchData = async () => {
-    setLoading(true);
+  const fetchData = async (forceRefresh = false) => {
+    setLoading((prev) => (rules.length === 0 ? true : prev));
     try {
-      const [rulesRes, accRes, cardRes] = await Promise.all([
-        fetch(`${getApiUrl()}/api/v1/recurring`, { credentials: 'include' }),
-        fetch(`${getApiUrl()}/api/v1/accounts`, { credentials: 'include' }),
-        fetch(`${getApiUrl()}/api/v1/credit-cards`, { credentials: 'include' }),
+      const [rulesData, accData, cardData] = await Promise.all([
+        cachedFetch<RecurringItem[]>(`${getApiUrl()}/api/v1/recurring`, undefined, {
+          staleTime: 30000,
+          topics: ['recurring', 'transactions'],
+          force: forceRefresh,
+        }),
+        cachedFetch<Array<{ id: string; accountName: string }>>(`${getApiUrl()}/api/v1/accounts`, undefined, {
+          staleTime: 60000,
+          topics: ['accounts'],
+          force: forceRefresh,
+        }),
+        cachedFetch<Array<{ id: string; cardNickname: string }>>(`${getApiUrl()}/api/v1/credit-cards`, undefined, {
+          staleTime: 60000,
+          topics: ['credit-cards'],
+          force: forceRefresh,
+        }),
       ]);
 
-      const [rulesJson, accJson, cardJson] = await Promise.all([
-        rulesRes.json(),
-        accRes.json(),
-        cardRes.json(),
-      ]);
-
-      if (rulesRes.ok && rulesJson.success) setRules(rulesJson.data || []);
-      if (accRes.ok && accJson.success) {
-        setAccounts(accJson.data || []);
-        if (accJson.data?.length > 0 && !selectedAccountId) {
-          setSelectedAccountId(accJson.data[0].id);
-        }
-      }
-      if (cardRes.ok && cardJson.success) setCards(cardJson.data || []);
+      if (Array.isArray(rulesData)) setRules(rulesData);
+      if (Array.isArray(accData)) setAccounts(accData);
+      if (Array.isArray(cardData)) setCards(cardData);
     } catch {
       toast.error('Network error loading recurring schedules');
     } finally {
@@ -154,59 +119,19 @@ export default function RecurringPage() {
   };
 
   useEffect(() => {
-    fetchData();
+    fetchData(false);
   }, []);
 
-  useDataSync(fetchData, ['transactions', 'recurring', 'accounts']);
+  useDataSync(() => fetchData(true), ['transactions', 'recurring', 'accounts']);
 
-  const handleCreateRule = async (e: React.FormEvent) => {
-    e.preventDefault();
-    const val = parseFloat(amount);
-    if (isNaN(val) || val <= 0) {
-      toast.error('Amount must be positive');
-      return;
-    }
+  const openAddRuleModal = () => {
+    setEditingRule(null);
+    setShowRuleModal(true);
+  };
 
-    setSubmitting(true);
-    try {
-      const res = await fetch(`${getApiUrl()}/api/v1/recurring`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        credentials: 'include',
-        body: JSON.stringify({
-          title,
-          amount: val,
-          type,
-          category,
-          frequency,
-          paymentMethod,
-          paymentChannel,
-          accountId: paymentMethod === PaymentMethod.CREDIT_CARD ? undefined : selectedAccountId || undefined,
-          creditCardId: paymentMethod === PaymentMethod.CREDIT_CARD ? selectedCardId || undefined : undefined,
-          nextExecutionDate: parseDateInput(nextExecutionDate).toISOString(),
-          notes,
-          isActive: true,
-          isFlexibleDate,
-        }),
-      });
-
-      const json = await res.json();
-      if (res.ok && json.success) {
-        toast.success('Recurring schedule created successfully');
-        setShowAddModal(false);
-        setTitle('');
-        setAmount('');
-        setIsFlexibleDate(false);
-        fetchData();
-        emitDataChange('recurring');
-      } else {
-        toast.error(json.error?.message || 'Failed to create recurring rule');
-      }
-    } catch {
-      toast.error('Network error creating recurring schedule');
-    } finally {
-      setSubmitting(false);
-    }
+  const openEditRuleModal = (rule: RecurringItem) => {
+    setEditingRule(rule);
+    setShowRuleModal(true);
   };
 
   const getLogCalculation = () => {
@@ -309,7 +234,7 @@ export default function RecurringPage() {
         );
         setShowLogModal(false);
         setSelectedRuleForLog(null);
-        fetchData();
+        fetchData(true);
         emitDataChange('transactions');
         emitDataChange('accounts');
         emitDataChange('recurring');
@@ -356,7 +281,7 @@ export default function RecurringPage() {
       const json = await res.json();
       if (res.ok && json.success) {
         toast.success(json.message || 'Skipped payment for this month');
-        fetchData();
+        fetchData(true);
         emitDataChange('recurring');
       } else {
         toast.error(json.error?.message || 'Failed to skip payment');
@@ -377,7 +302,7 @@ export default function RecurringPage() {
       const json = await res.json();
       if (res.ok && json.success) {
         toast.success(json.message || 'Recurring schedule marked as completed');
-        fetchData();
+        fetchData(true);
         emitDataChange('recurring');
       } else {
         toast.error(json.error?.message || 'Failed to mark schedule as completed');
@@ -398,7 +323,7 @@ export default function RecurringPage() {
       const json = await res.json();
       if (res.ok && json.success) {
         toast.success(json.message || 'Recurring schedule cancelled');
-        fetchData();
+        fetchData(true);
         emitDataChange('recurring');
       } else {
         toast.error(json.error?.message || 'Failed to cancel recurring schedule');
@@ -408,16 +333,25 @@ export default function RecurringPage() {
     }
   };
 
+  const activeRules = rules.filter(
+    (r) => r.isActive && r.status !== 'completed' && r.status !== 'cancelled'
+  );
+  const nextActiveRule = activeRules[0] || null;
+
   // Aggregates
-  const totalMonthlyCommitments = rules
-    .filter((r) => r.isActive && r.type === TransactionType.EXPENSE)
-    .reduce((sum, r) => {
-      if (r.frequency === RecurringFrequency.MONTHLY) return sum + r.amount;
-      if (r.frequency === RecurringFrequency.WEEKLY) return sum + r.amount * 4.33;
-      if (r.frequency === RecurringFrequency.QUARTERLY) return sum + r.amount / 3;
-      if (r.frequency === RecurringFrequency.YEARLY) return sum + r.amount / 12;
-      return sum + r.amount;
-    }, 0);
+  const totalMonthlyCommitments = activeRules
+    .filter((r) => r.type === TransactionType.EXPENSE)
+    .reduce(
+      (sum, r) =>
+        sum +
+        estimateMonthlyRecurringAmount(
+          r.amount,
+          r.frequency,
+          r.customIntervalValue,
+          r.customIntervalUnit
+        ),
+      0
+    );
 
   return (
     <div className="space-y-8 max-w-7xl mx-auto pb-12">
@@ -432,12 +366,12 @@ export default function RecurringPage() {
             Track subscriptions, utilities, and rent with explicit manual confirmation workflows.
           </p>
         </div>
-        <div className="flex items-center gap-3">
-          <Button variant="outline" size="sm" onClick={fetchData} disabled={loading}>
+        <div className="flex items-center flex-wrap gap-2 sm:gap-3">
+          <Button variant="outline" size="sm" onClick={() => fetchData(true)} disabled={loading}>
             <RefreshCw className={`h-4 w-4 mr-2 ${loading ? 'animate-spin' : ''}`} />
             Refresh
           </Button>
-          <Button size="sm" onClick={() => setShowAddModal(true)} className="bg-emerald-600 hover:bg-emerald-700 text-white">
+          <Button size="sm" onClick={openAddRuleModal} className="bg-emerald-600 hover:bg-emerald-700 text-white">
             <Plus className="h-4 w-4 mr-2" />
             New Recurring Rule
           </Button>
@@ -476,7 +410,7 @@ export default function RecurringPage() {
               Active Schedules
             </p>
             <p className="text-2xl font-bold text-foreground mt-1">
-              {rules.filter((r) => r.isActive).length}
+              {activeRules.length}
             </p>
             <p className="text-xs text-muted-foreground mt-0.5">{rules.length} total rules configured</p>
           </CardContent>
@@ -488,15 +422,15 @@ export default function RecurringPage() {
               Next Due Date
             </p>
             <p className="text-2xl font-bold text-foreground mt-1">
-              {rules.length > 0
-                ? new Date(rules[0].nextExecutionDate).toLocaleDateString(undefined, {
+              {nextActiveRule
+                ? new Date(nextActiveRule.nextExecutionDate).toLocaleDateString('en-IN', {
                   month: 'short',
                   day: 'numeric',
                 })
                 : 'None'}
             </p>
-            <p className="text-xs text-muted-foreground mt-0.5">
-              {rules.length > 0 ? rules[0].title : 'No upcoming schedules'}
+            <p className="text-xs text-muted-foreground mt-0.5 truncate">
+              {nextActiveRule ? nextActiveRule.title : 'No upcoming schedules'}
             </p>
           </CardContent>
         </Card>
@@ -515,7 +449,7 @@ export default function RecurringPage() {
           title="No Recurring Transactions Configured"
           description="Create recurring rules for rent, salaries, EMI, broadband, and subscriptions to receive due reminders and record them with one click."
           actionLabel="Add Recurring Rule"
-          onAction={() => setShowAddModal(true)}
+          onAction={openAddRuleModal}
         />
       ) : (
 
@@ -534,7 +468,11 @@ export default function RecurringPage() {
                       <div className="flex items-center gap-2 flex-wrap">
                         <h4 className="font-bold text-foreground text-base">{rule.title}</h4>
                         <Badge variant="outline" className="text-[10px] uppercase font-semibold">
-                          {rule.frequency}
+                          {formatRecurringFrequency(
+                            rule.frequency,
+                            rule.customIntervalValue,
+                            rule.customIntervalUnit
+                          )}
                         </Badge>
                         <Badge variant="outline" className="text-[10px] capitalize">
                           {rule.category}
@@ -542,6 +480,11 @@ export default function RecurringPage() {
                         {rule.isFlexibleDate && (
                           <Badge variant="outline" className="text-[10px] text-cyan-500 border-cyan-500/30">
                             Flexible Date
+                          </Badge>
+                        )}
+                        {!rule.isActive && rule.status !== 'completed' && rule.status !== 'cancelled' && (
+                          <Badge variant="outline" className="text-[10px] text-amber-500 border-amber-500/30 bg-amber-500/10">
+                            Paused
                           </Badge>
                         )}
                         {rule.status === 'completed' && (
@@ -573,8 +516,8 @@ export default function RecurringPage() {
                     </div>
                   </div>
 
-                  <div className="flex items-center justify-between sm:justify-end gap-3 pt-3 sm:pt-0 border-t sm:border-t-0 border-border">
-                    <div className="text-right mr-2">
+                  <div className="flex flex-wrap items-center justify-between sm:justify-end gap-2 sm:gap-3 pt-3 sm:pt-0 border-t sm:border-t-0 border-border min-w-0">
+                    <div className="text-left sm:text-right sm:mr-2 shrink-0">
                       <p className="text-lg font-bold text-foreground">
                         {formatCurrency(rule.amount, user?.currency || 'INR')}
                       </p>
@@ -593,7 +536,9 @@ export default function RecurringPage() {
                         className="bg-muted text-muted-foreground cursor-not-allowed opacity-90 shadow-none border border-border"
                       >
                         <CheckCircle className="h-3.5 w-3.5 mr-1.5 text-teal-500" />
-                        Logged for {new Date().toLocaleString('en-US', { month: 'long' })}
+                        {isSubMonthlyRecurring(rule.frequency, rule.customIntervalUnit)
+                          ? `Logged (${rule.currentMonthCycleKey || 'cycle'})`
+                          : `Logged for ${new Date().toLocaleString('en-US', { month: 'long' })}`}
                       </Button>
                     ) : rule.currentMonthOccurrenceStatus === 'SKIPPED' ? (
                       <Button
@@ -603,7 +548,9 @@ export default function RecurringPage() {
                         className="bg-amber-500/10 text-amber-500 border-amber-500/30 cursor-not-allowed opacity-90 shadow-none"
                       >
                         <Ban className="h-3.5 w-3.5 mr-1.5" />
-                        Skipped for {new Date().toLocaleString('en-US', { month: 'long' })}
+                        {isSubMonthlyRecurring(rule.frequency, rule.customIntervalUnit)
+                          ? `Skipped (${rule.currentMonthCycleKey || 'cycle'})`
+                          : `Skipped for ${new Date().toLocaleString('en-US', { month: 'long' })}`}
                       </Button>
                     ) : (
                       <div className="flex items-center gap-1.5">
@@ -628,6 +575,17 @@ export default function RecurringPage() {
                         </Button>
                       </div>
                     )}
+
+                    <Button
+                      variant="ghost"
+                      size="sm"
+                      onClick={() => openEditRuleModal(rule)}
+                      className="text-muted-foreground hover:text-purple-400 h-8 w-8 p-0"
+                      title="Edit Schedule"
+                      aria-label={`Edit ${rule.title}`}
+                    >
+                      <Pencil className="h-4 w-4" />
+                    </Button>
 
                     {rule.status !== 'completed' && rule.status !== 'cancelled' && (
                       <>
@@ -669,270 +627,22 @@ export default function RecurringPage() {
         </div>
       )}
 
-      {/* Add Recurring Rule Modal */}
-      <Dialog open={showAddModal} onOpenChange={setShowAddModal}>
-        <DialogContent className="max-w-lg max-h-[90vh] overflow-y-auto">
-          <DialogHeader>
-            <DialogTitle className="flex items-center gap-2">
-              <Sparkles className="h-5 w-5 text-emerald-500" />
-              <span>New Recurring Schedule</span>
-            </DialogTitle>
-            <DialogDescription className="text-xs">
-              Schedule recurring expenses, salaries, or bill reminders.
-            </DialogDescription>
-          </DialogHeader>
-
-          <form onSubmit={handleCreateRule} className="space-y-4 pt-2">
-              <div>
-                <label className="text-xs font-semibold text-foreground block mb-1">
-                  Schedule Title
-                </label>
-                <Input
-                  value={title}
-                  onChange={(e) => setTitle(e.target.value)}
-                  placeholder="e.g. Netflix Subscription, Apartment Rent"
-                  required
-                />
-              </div>
-
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-                <div>
-                  <label className="text-xs font-semibold text-foreground block mb-1">
-                    Amount ({user?.currency || 'INR'})
-                  </label>
-                  <Input
-                    type="number"
-                    min="1"
-                    step="any"
-                    value={amount}
-                    onChange={(e) => setAmount(e.target.value)}
-                    placeholder="1500"
-                    required
-                  />
-                </div>
-
-                <div>
-                  <label className="text-xs font-semibold text-foreground block mb-1">
-                    Frequency
-                  </label>
-                  <Select
-                    value={frequency}
-                    onValueChange={(val) => setFrequency(val as RecurringFrequency)}
-                  >
-                    <SelectTrigger className="w-full">
-                      <SelectValue />
-                    </SelectTrigger>
-                    <SelectContent>
-                      <SelectItem value={RecurringFrequency.WEEKLY}>Weekly</SelectItem>
-                      <SelectItem value={RecurringFrequency.MONTHLY}>Monthly</SelectItem>
-                      <SelectItem value={RecurringFrequency.QUARTERLY}>Quarterly</SelectItem>
-                      <SelectItem value={RecurringFrequency.YEARLY}>Yearly</SelectItem>
-                    </SelectContent>
-                  </Select>
-                </div>
-              </div>
-
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-                <div>
-                  <label className="text-xs font-semibold text-foreground block mb-1">
-                    Transaction Type
-                  </label>
-                  <Select
-                    value={type}
-                    onValueChange={(val) => {
-                      const newType = val as TransactionType;
-                      setType(newType);
-                      if (newType === TransactionType.INVESTMENT) {
-                        setCategory(DEFAULT_INVESTMENT_CATEGORIES[0].name);
-                      } else if (newType === TransactionType.INCOME) {
-                        setCategory(DEFAULT_INCOME_CATEGORIES[0].name);
-                      } else {
-                        setCategory(DEFAULT_EXPENSE_CATEGORIES[0].name);
-                      }
-                    }}
-                  >
-                    <SelectTrigger className="w-full">
-                      <SelectValue />
-                    </SelectTrigger>
-                    <SelectContent>
-                      <SelectItem value={TransactionType.EXPENSE}>Expense</SelectItem>
-                      <SelectItem value={TransactionType.INCOME}>Income</SelectItem>
-                      <SelectItem value={TransactionType.INVESTMENT}>Investment</SelectItem>
-                    </SelectContent>
-                  </Select>
-                </div>
-
-                <div>
-                  <label className="text-xs font-semibold text-foreground block mb-1">
-                    Category
-                  </label>
-                  <Select
-                    value={category}
-                    onValueChange={(val) => setCategory(val)}
-                  >
-                    <SelectTrigger className="w-full">
-                      <SelectValue placeholder="Select category" />
-                    </SelectTrigger>
-                    <SelectContent>
-                      {(type === TransactionType.INCOME
-                        ? DEFAULT_INCOME_CATEGORIES
-                        : type === TransactionType.INVESTMENT
-                        ? DEFAULT_INVESTMENT_CATEGORIES
-                        : DEFAULT_EXPENSE_CATEGORIES
-                      ).map((c) => (
-                        <SelectItem key={c.name} value={c.name}>
-                          {c.name}
-                        </SelectItem>
-                      ))}
-                    </SelectContent>
-                  </Select>
-                </div>
-              </div>
-
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-                <div>
-                  <label className="text-xs font-semibold text-foreground block mb-1">
-                    Payment Method
-                  </label>
-                  <Select
-                    value={paymentMethod}
-                    onValueChange={(val) => setPaymentMethod(val as PaymentMethod)}
-                  >
-                    <SelectTrigger className="w-full">
-                      <SelectValue />
-                    </SelectTrigger>
-                    <SelectContent>
-                      <SelectItem value={PaymentMethod.UPI}>UPI</SelectItem>
-                      <SelectItem value={PaymentMethod.NET_BANKING}>Net Banking</SelectItem>
-                      <SelectItem value={PaymentMethod.DEBIT_CARD}>Debit Card</SelectItem>
-                      <SelectItem value={PaymentMethod.CREDIT_CARD}>Credit Card</SelectItem>
-                      <SelectItem value={PaymentMethod.BANK_TRANSFER}>Bank Transfer</SelectItem>
-                      <SelectItem value={PaymentMethod.CASH}>Cash</SelectItem>
-                    </SelectContent>
-                  </Select>
-                </div>
-
-                <div>
-                  <label className="text-xs font-semibold text-foreground block mb-1">
-                    Payment Channel
-                  </label>
-                  <Select
-                    value={paymentChannel}
-                    onValueChange={(val) => setPaymentChannel(val as PaymentChannel)}
-                  >
-                    <SelectTrigger className="w-full">
-                      <SelectValue />
-                    </SelectTrigger>
-                    <SelectContent>
-                      <SelectItem value={PaymentChannel.ONLINE}>Online</SelectItem>
-                      <SelectItem value={PaymentChannel.OFFLINE}>Offline</SelectItem>
-                    </SelectContent>
-                  </Select>
-                </div>
-              </div>
-
-              {paymentMethod === PaymentMethod.CREDIT_CARD ? (
-                <div>
-                  <label className="text-xs font-semibold text-foreground block mb-1">
-                    Select Credit Card
-                  </label>
-                  <Select
-                    value={selectedCardId || undefined}
-                    onValueChange={(val) => setSelectedCardId(val)}
-                  >
-                    <SelectTrigger className="w-full">
-                      <SelectValue placeholder="Select a card..." />
-                    </SelectTrigger>
-                    <SelectContent>
-                      {cards.map((c) => (
-                        <SelectItem key={c.id} value={c.id}>
-                          {c.cardNickname}
-                        </SelectItem>
-                      ))}
-                    </SelectContent>
-                  </Select>
-                </div>
-              ) : (
-                <div>
-                  <label className="text-xs font-semibold text-foreground block mb-1">
-                    Select Bank Account
-                  </label>
-                  <Select
-                    value={selectedAccountId || 'none'}
-                    onValueChange={(val) => setSelectedAccountId(val === 'none' ? '' : val)}
-                  >
-                    <SelectTrigger className="w-full">
-                      <SelectValue placeholder="None / External" />
-                    </SelectTrigger>
-                    <SelectContent>
-                      <SelectItem value="none">None / External</SelectItem>
-                      {accounts.map((a) => (
-                        <SelectItem key={a.id} value={a.id}>
-                          {a.accountName}
-                        </SelectItem>
-                      ))}
-                    </SelectContent>
-                  </Select>
-                </div>
-              )}
-
-              <div>
-                <label className="text-xs font-semibold text-foreground block mb-1">
-                  Next Due Date
-                </label>
-                <DatePicker
-                  value={nextExecutionDate}
-                  onChange={setNextExecutionDate}
-                />
-              </div>
-
-              <div>
-                <label className="text-xs font-semibold text-foreground block mb-1">
-                  Notes (Optional)
-                </label>
-                <Input
-                  value={notes}
-                  onChange={(e) => setNotes(e.target.value)}
-                  placeholder="e.g. Account number, contract ID"
-                />
-              </div>
-
-              <div className="flex items-center space-x-2 pt-1">
-                <input
-                  type="checkbox"
-                  id="isFlexibleDate"
-                  checked={isFlexibleDate}
-                  onChange={(e) => setIsFlexibleDate(e.target.checked)}
-                  className="h-4 w-4 rounded border-input text-primary focus:ring-ring cursor-pointer"
-                />
-                <label
-                  htmlFor="isFlexibleDate"
-                  className="text-xs font-semibold leading-none cursor-pointer select-none text-foreground"
-                >
-                  Flexible / Random Payment Date (No strict calendar due date)
-                </label>
-              </div>
-
-              <DialogFooter className="pt-4 border-t border-border">
-                <Button
-                  type="button"
-                  variant="outline"
-                  onClick={() => setShowAddModal(false)}
-                  disabled={submitting}
-                >
-                  Cancel
-                </Button>
-                <Button
-                  type="submit"
-                  disabled={submitting}
-                  className="bg-emerald-600 hover:bg-emerald-700 text-white"
-                >
-                  {submitting ? 'Creating...' : 'Save Schedule'}
-                </Button>
-              </DialogFooter>
-            </form>
-          </DialogContent>
-        </Dialog>
+      {/* Add / Edit Recurring Rule Modal */}
+      <RecurringRuleDialog
+        open={showRuleModal}
+        onOpenChange={(open) => {
+          setShowRuleModal(open);
+          if (!open) setEditingRule(null);
+        }}
+        editingRule={editingRule}
+        accounts={accounts}
+        cards={cards}
+        currency={user?.currency || 'INR'}
+        onSaved={() => {
+          fetchData(true);
+          emitDataChange('recurring');
+        }}
+      />
 
       {/* Log Now Confirmation & Discount Modal */}
       <Dialog
@@ -970,7 +680,11 @@ export default function RecurringPage() {
                     <h4 className="font-bold text-sm text-foreground">{selectedRuleForLog.title}</h4>
                     <div className="flex items-center gap-1.5 mt-0.5">
                       <Badge variant="outline" className="text-[10px] capitalize">
-                        {selectedRuleForLog.frequency}
+                        {formatRecurringFrequency(
+                          selectedRuleForLog.frequency,
+                          selectedRuleForLog.customIntervalValue,
+                          selectedRuleForLog.customIntervalUnit
+                        )}
                       </Badge>
                       <Badge variant="secondary" className="text-[10px]">
                         {selectedRuleForLog.category}

@@ -34,6 +34,7 @@ import {
   Eye,
   Trash2,
   Upload,
+  Pencil,
 } from 'lucide-react';
 import {
   formatCurrency,
@@ -56,8 +57,9 @@ import {
   PieChart,
   Pie,
 } from 'recharts';
-import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription } from '@/components/ui/dialog';
+import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription, DialogFooter } from '@/components/ui/dialog';
 import { FlowAnalyticsSection } from '@/components/analytics/flow-analytics-section';
+import { EditTransactionDialog } from '@/components/transactions/edit-transaction-modal';
 import dynamic from 'next/dynamic';
 
 const ImportDataWizard = dynamic(
@@ -113,6 +115,29 @@ export default function ExpensesPage() {
   const [loadingPrevMonthTx, setLoadingPrevMonthTx] = useState(false);
   const [deletingTxId, setDeletingTxId] = useState<string | null>(null);
   const [showImportWizard, setShowImportWizard] = useState<boolean>(false);
+  const [editingTxId, setEditingTxId] = useState<string | null>(null);
+  const [editingTxInitial, setEditingTxInitial] = useState<Partial<MonthlyExpenseTransaction> | null>(null);
+
+  const refreshPrevMonthCategoryTxs = async () => {
+    if (!modalCategory || !data?.previousMonthComparison?.previousMonth) return;
+    setLoadingPrevMonthTx(true);
+    try {
+      const prevKey = data.previousMonthComparison.previousMonth;
+      const res = await authFetch(
+        `${getApiUrl()}/api/v1/transactions?category=${encodeURIComponent(modalCategory.category)}&month=${prevKey}&type=expense&limit=100`
+      );
+      if (res.ok) {
+        const json = await res.json();
+        if (json.success) {
+          setPrevMonthTransactions(json.data || []);
+        }
+      }
+    } catch {
+      // silent fallback
+    } finally {
+      setLoadingPrevMonthTx(false);
+    }
+  };
 
   const openCategoryModal = async (cat: any) => {
     setModalCategory(cat);
@@ -1044,18 +1069,35 @@ export default function ExpensesPage() {
                     </div>
                   </div>
 
-                  <div className="text-right shrink-0">
-                    <span className="font-mono font-bold text-rose-600 dark:text-[#CC0000] block text-sm">
-                      -{formatCurrency(tx.refundAmount && tx.refundAmount > 0 ? (tx.netAmount ?? (tx.amount - tx.refundAmount)) : tx.amount)}
-                    </span>
-                    {Boolean(tx.refundAmount && tx.refundAmount > 0) && (
-                      <span className="text-[10px] text-muted-foreground line-through block">
-                        Gross: {formatCurrency(tx.grossAmount || tx.amount)}
+                  <div className="flex items-center gap-2 shrink-0">
+                    <div className="text-right">
+                      <span className="font-mono font-bold text-rose-600 dark:text-[#CC0000] block text-sm">
+                        -{formatCurrency(tx.refundAmount && tx.refundAmount > 0 ? (tx.netAmount ?? (tx.amount - tx.refundAmount)) : tx.amount)}
                       </span>
-                    )}
-                    <span className="text-[10px] text-muted-foreground uppercase">
-                      {tx.paymentMethod?.replace('_', ' ')}
-                    </span>
+                      {Boolean(tx.refundAmount && tx.refundAmount > 0) && (
+                        <span className="text-[10px] text-muted-foreground line-through block">
+                          Gross: {formatCurrency(tx.grossAmount || tx.amount)}
+                        </span>
+                      )}
+                      <span className="text-[10px] text-muted-foreground uppercase">
+                        {tx.paymentMethod?.replace('_', ' ')}
+                      </span>
+                    </div>
+                    <Button
+                      type="button"
+                      variant="ghost"
+                      size="icon"
+                      className="h-7 w-7 text-muted-foreground hover:text-purple-400"
+                      title="Edit Transaction"
+                      aria-label={`Edit ${tx.title}`}
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        setEditingTxId(tx.id);
+                        setEditingTxInitial(tx);
+                      }}
+                    >
+                      <Pencil className="h-3.5 w-3.5" />
+                    </Button>
                   </div>
                 </div>
               ))}
@@ -1148,7 +1190,7 @@ export default function ExpensesPage() {
                 <div className="p-3 rounded-lg border border-border bg-muted/20 space-y-2">
                   <div className="flex items-center gap-1.5 font-semibold text-foreground">
                     <RotateCcw className="h-3.5 w-3.5 text-emerald-500" />
-                    <span>Linked Refunds ({viewingTransaction.refunds?.length || 0})</span>
+                    <span>Linked Offsets / Refunds / Split Close ({viewingTransaction.refunds?.length || 0})</span>
                   </div>
 
                   <div className="grid grid-cols-3 gap-2 py-1 border-y border-border/50 text-[11px] text-center">
@@ -1179,9 +1221,21 @@ export default function ExpensesPage() {
                         className="flex items-center justify-between p-2 rounded bg-background border border-border text-[11px]"
                       >
                         <div>
-                          <p className="font-medium text-foreground">{r.title || 'Refund'}</p>
+                          <div className="flex items-center gap-1.5 flex-wrap">
+                            <p className="font-medium text-foreground">{r.title || 'Offset'}</p>
+                            {r.refundClassification === 'gpay_split_close' && (
+                              <Badge variant="outline" className="text-[9px] px-1 py-0 border-purple-500/40 text-purple-400 bg-purple-500/10">
+                                GPay Split Close
+                              </Badge>
+                            )}
+                            {r.refundClassification === 'purchase_cashback' && (
+                              <Badge variant="outline" className="text-[9px] px-1 py-0 border-amber-500/40 text-amber-400 bg-amber-500/10">
+                                Cashback
+                              </Badge>
+                            )}
+                          </div>
                           <p className="text-[10px] text-muted-foreground">
-                            {new Date(r.date).toLocaleDateString()} • {r.paymentMethod?.replace('_', ' ')}
+                            {new Date(r.date).toLocaleDateString('en-IN')} • {r.paymentMethod?.replace('_', ' ')}
                           </p>
                         </div>
                         <span className="font-mono font-bold text-emerald-600 dark:text-emerald-400">
@@ -1192,6 +1246,31 @@ export default function ExpensesPage() {
                   </div>
                 </div>
               )}
+
+              <DialogFooter className="pt-3 border-t border-border/60 gap-2">
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="sm"
+                  onClick={() => setViewingTransaction(null)}
+                >
+                  Close
+                </Button>
+                <Button
+                  type="button"
+                  size="sm"
+                  className="gap-1.5"
+                  onClick={() => {
+                    const tx = viewingTransaction;
+                    setViewingTransaction(null);
+                    setEditingTxId(tx.id);
+                    setEditingTxInitial(tx);
+                  }}
+                >
+                  <Pencil className="h-3.5 w-3.5" />
+                  Edit Transaction
+                </Button>
+              </DialogFooter>
             </div>
           )}
         </DialogContent>
@@ -1513,6 +1592,18 @@ export default function ExpensesPage() {
                           <Button
                             variant="ghost"
                             size="icon"
+                            className="h-7 w-7 text-muted-foreground hover:text-purple-400"
+                            onClick={() => {
+                              setEditingTxId(txId);
+                              setEditingTxInitial(tx);
+                            }}
+                            title="Edit"
+                          >
+                            <Pencil className="h-3.5 w-3.5" />
+                          </Button>
+                          <Button
+                            variant="ghost"
+                            size="icon"
                             className="h-7 w-7 text-muted-foreground hover:text-destructive"
                             onClick={() => handleDeleteTransactionFromModal(txId)}
                             disabled={deletingTxId === txId}
@@ -1530,6 +1621,24 @@ export default function ExpensesPage() {
           </div>
         </DialogContent>
       </Dialog>
+
+      <EditTransactionDialog
+        open={Boolean(editingTxId)}
+        onOpenChange={(open) => {
+          if (!open) {
+            setEditingTxId(null);
+            setEditingTxInitial(null);
+          }
+        }}
+        transactionId={editingTxId}
+        initialTransaction={editingTxInitial as any}
+        onSuccess={async () => {
+          await fetchExpensesReport(true);
+          if (isCategoryModalOpen && modalMonthTab === 'previous') {
+            await refreshPrevMonthCategoryTxs();
+          }
+        }}
+      />
 
       <ImportDataWizard
         open={showImportWizard}

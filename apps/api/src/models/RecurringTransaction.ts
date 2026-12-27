@@ -4,6 +4,7 @@ import {
   PaymentMethod,
   PaymentChannel,
   RecurringFrequency,
+  CustomFrequencyUnit,
 } from '@finora/shared';
 
 export interface IRecurringTransaction extends Document {
@@ -14,11 +15,15 @@ export interface IRecurringTransaction extends Document {
   type: TransactionType;
   category: string;
   frequency: RecurringFrequency;
+  customIntervalValue?: number;
+  customIntervalUnit?: CustomFrequencyUnit;
   paymentMethod: PaymentMethod;
   paymentChannel: PaymentChannel;
   accountId?: mongoose.Types.ObjectId;
   creditCardId?: mongoose.Types.ObjectId;
   destinationAccountId?: mongoose.Types.ObjectId;
+  startDate?: Date;
+  endDate?: Date;
   nextExecutionDate: Date;
   lastExecutedAt?: Date;
   notes?: string;
@@ -65,6 +70,14 @@ const RecurringTransactionSchema = new Schema<IRecurringTransaction>(
       required: true,
       default: RecurringFrequency.MONTHLY,
     },
+    customIntervalValue: {
+      type: Number,
+      min: 1,
+    },
+    customIntervalUnit: {
+      type: String,
+      enum: Object.values(CustomFrequencyUnit),
+    },
     paymentMethod: {
       type: String,
       enum: Object.values(PaymentMethod),
@@ -88,6 +101,12 @@ const RecurringTransactionSchema = new Schema<IRecurringTransaction>(
     destinationAccountId: {
       type: Schema.Types.ObjectId,
       ref: 'BankAccount',
+    },
+    startDate: {
+      type: Date,
+    },
+    endDate: {
+      type: Date,
     },
     nextExecutionDate: {
       type: Date,

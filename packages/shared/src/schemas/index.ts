@@ -10,6 +10,8 @@ import {
   CreditCardNetwork,
   CreditCardRepaymentMode,
   RecurringFrequency,
+  CustomFrequencyUnit,
+  CUSTOM_FREQUENCY_BOUNDS,
   LendingBorrowingType,
   LendingBorrowingStatus,
   EmiStatus,
@@ -282,17 +284,18 @@ export const createTransactionSchema = baseTransactionSchema.refine(
   }
 ).refine(
   (data) => {
-    // If classification is linked refund or purchase cashback, originalExpenseId is required
+    // If classification is linked refund, purchase cashback, or GPay Split Close, originalExpenseId is required
     if (
       data.refundClassification === RefundClassification.LINKED_REFUND ||
-      data.refundClassification === RefundClassification.PURCHASE_CASHBACK
+      data.refundClassification === RefundClassification.PURCHASE_CASHBACK ||
+      data.refundClassification === RefundClassification.GPAY_SPLIT_CLOSE
     ) {
       return !!data.originalExpenseId;
     }
     return true;
   },
   {
-    message: 'An original expense must be selected for linked refunds and purchase cashback',
+    message: 'An original expense must be selected for linked refunds, purchase cashback, and GPay Split Close offsets',
     path: ['originalExpenseId'],
   }
 );
@@ -334,16 +337,20 @@ export const updateBudgetSchema = createBudgetSchema.partial();
 // Recurring Schedules
 // ==========================================
 
-export const createRecurringSchema = z.object({
+const baseRecurringSchema = z.object({
   title: z.string().min(1, 'Title is required').max(200).trim(),
   amount: z.number().positive('Amount must be positive'),
   type: z.nativeEnum(TransactionType),
   category: z.string().min(1, 'Category is required'),
   frequency: z.nativeEnum(RecurringFrequency),
+  customIntervalValue: z.number().int('Interval must be a whole number').positive('Interval must be positive').nullable().optional(),
+  customIntervalUnit: z.nativeEnum(CustomFrequencyUnit).nullable().optional(),
   paymentMethod: z.nativeEnum(PaymentMethod),
   paymentChannel: z.nativeEnum(PaymentChannel),
-  accountId: z.string().optional(),
-  creditCardId: z.string().optional(),
+  accountId: z.string().nullable().optional(),
+  creditCardId: z.string().nullable().optional(),
+  startDate: z.string().datetime().or(z.string().regex(/^\d{4}-\d{2}-\d{2}/)).nullable().optional(),
+  endDate: z.string().datetime().or(z.string().regex(/^\d{4}-\d{2}-\d{2}/)).nullable().optional(),
   nextExecutionDate: z.string().datetime().or(z.string().regex(/^\d{4}-\d{2}-\d{2}/)),
   notes: z.string().max(500).optional(),
   isActive: z.boolean().default(true),
@@ -351,7 +358,34 @@ export const createRecurringSchema = z.object({
   status: z.enum(['active', 'completed', 'cancelled']).optional(),
 });
 
-export const updateRecurringSchema = createRecurringSchema.partial();
+export const createRecurringSchema = baseRecurringSchema.superRefine((data, ctx) => {
+  if (data.frequency === RecurringFrequency.CUSTOM) {
+    if (!data.customIntervalUnit) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        message: 'Custom frequency unit (Days, Weeks, or Months) is required',
+        path: ['customIntervalUnit'],
+      });
+      return;
+    }
+    const bounds = CUSTOM_FREQUENCY_BOUNDS[data.customIntervalUnit];
+    if (
+      data.customIntervalValue === undefined ||
+      data.customIntervalValue === null ||
+      !Number.isInteger(data.customIntervalValue) ||
+      data.customIntervalValue < bounds.min ||
+      data.customIntervalValue > bounds.max
+    ) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        message: `Interval for ${data.customIntervalUnit} must be a whole number between ${bounds.min} and ${bounds.max}`,
+        path: ['customIntervalValue'],
+      });
+    }
+  }
+});
+
+export const updateRecurringSchema = baseRecurringSchema.partial();
 
 export const executeRecurringSchema = z.object({
   occurrenceKey: z.string().optional(),

@@ -5,7 +5,7 @@ import { CreditCard } from '../models/CreditCard';
 import {
   TransactionType,
   TransactionStatus,
-  RefundClassification,
+  isNonPersonalIncomeTx,
   fromCents,
   toCents,
   safeAdd,
@@ -120,12 +120,7 @@ export const getDashboardAnalytics = async (
     const amountCents = toCents(tx.amount);
 
     if (tx.type === TransactionType.INCOME) {
-      const isRefundTx =
-        tx.category === 'Refunds received' ||
-        tx.refundClassification === RefundClassification.LINKED_REFUND ||
-        tx.refundClassification === RefundClassification.UNLINKED_REFUND ||
-        tx.refundClassification === RefundClassification.PURCHASE_CASHBACK;
-      if (!isRefundTx) {
+      if (!isNonPersonalIncomeTx(tx)) {
         periodIncomeCents += amountCents;
       }
     } else if (tx.type === TransactionType.EXPENSE) {
@@ -214,12 +209,7 @@ export const getDashboardAnalytics = async (
 
       const amtCents = toCents(t.amount);
       if (t.type === TransactionType.INCOME) {
-        const isRef =
-          t.category === 'Refunds received' ||
-          t.refundClassification === RefundClassification.LINKED_REFUND ||
-          t.refundClassification === RefundClassification.UNLINKED_REFUND ||
-          t.refundClassification === RefundClassification.PURCHASE_CASHBACK;
-        if (!isRef) mIncomeCents += amtCents;
+        if (!isNonPersonalIncomeTx(t)) mIncomeCents += amtCents;
       } else if (t.type === TransactionType.EXPENSE) {
         const rCents = expenseRefundCentsMap.get(t._id.toString()) || 0;
         mExpenseCents += Math.max(0, amtCents - rCents);

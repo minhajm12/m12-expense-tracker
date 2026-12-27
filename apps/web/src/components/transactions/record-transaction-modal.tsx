@@ -56,13 +56,15 @@ interface CategoryItem {
 interface RecordTransactionModalProps {
   isOpen: boolean;
   onClose: () => void;
-  onSuccess: () => void;
+  onSuccess?: () => void;
+  defaultPastRecorded?: boolean;
 }
 
 export function RecordTransactionModal({
   isOpen,
   onClose,
   onSuccess,
+  defaultPastRecorded = false,
 }: RecordTransactionModalProps) {
   const { user } = useAuth();
 
@@ -138,21 +140,28 @@ export function RecordTransactionModal({
     }
   }, [txAccountId, txCreditCardId]);
 
+  const candidateAbortRef = useRef<AbortController | null>(null);
+
   const fetchRefundableCandidates = useCallback(async (searchQuery = '') => {
+    candidateAbortRef.current?.abort();
+    const controller = new AbortController();
+    candidateAbortRef.current = controller;
     setLoadingCandidates(true);
     try {
       const url = `${getApiUrl()}/api/v1/transactions/refundable-candidates?onlyWithRemaining=true${
         searchQuery ? `&search=${encodeURIComponent(searchQuery)}` : ''
       }`;
-      const res = await fetch(url, { credentials: 'include' });
+      const res = await fetch(url, { credentials: 'include', signal: controller.signal });
       const json = await res.json();
-      if (res.ok && json.success) {
+      if (!controller.signal.aborted && res.ok && json.success) {
         setCandidateExpenses(json.data || []);
       }
     } catch {
-      // Ignored network errors
+      // Ignore aborted or transient network errors
     } finally {
-      setLoadingCandidates(false);
+      if (!controller.signal.aborted) {
+        setLoadingCandidates(false);
+      }
     }
   }, []);
 
@@ -163,16 +172,29 @@ export function RecordTransactionModal({
   useEffect(() => {
     if (isOpen && !wasOpenRef.current) {
       setTxDate(formatDateToInput(new Date()));
-      setIsPastRecorded(false);
+      setIsPastRecorded(Boolean(defaultPastRecorded));
       fetchDependencies();
     }
     wasOpenRef.current = isOpen;
-  }, [isOpen, fetchDependencies]);
+  }, [isOpen, defaultPastRecorded, fetchDependencies]);
 
   useEffect(() => {
-    if (isOpen && txType === TransactionType.INCOME && txCategory === 'Refunds received') {
-      fetchRefundableCandidates(candidateSearch);
+    if (
+      !isOpen ||
+      txType !== TransactionType.INCOME ||
+      !(
+        txCategory.trim().toLowerCase() === 'refunds received' ||
+        txCategory.trim().toLowerCase() === 'gpay split close'
+      )
+    ) {
+      return;
     }
+    const timer = setTimeout(() => {
+      fetchRefundableCandidates(candidateSearch);
+    }, candidateSearch ? 250 : 0);
+    return () => {
+      clearTimeout(timer);
+    };
   }, [isOpen, txType, txCategory, candidateSearch, fetchRefundableCandidates]);
 
   // Handle escape key
@@ -195,17 +217,24 @@ export function RecordTransactionModal({
       ? DEFAULT_INVESTMENT_CATEGORIES.map((c) => ({ id: c.name, name: c.name, type: 'investment' as const }))
       : [];
 
-  const isRefundTx = txType === TransactionType.INCOME && txCategory === 'Refunds received';
+  const isRefundCat =
+    txType === TransactionType.INCOME &&
+    txCategory.trim().toLowerCase() === 'refunds received';
+  const isGPaySplitCat =
+    txType === TransactionType.INCOME &&
+    txCategory.trim().toLowerCase() === 'gpay split close';
+  const isRefundTx = isRefundCat || isGPaySplitCat;
   const isLinkedClassification =
     refundClassification === RefundClassification.LINKED_REFUND ||
-    refundClassification === RefundClassification.PURCHASE_CASHBACK;
+    refundClassification === RefundClassification.PURCHASE_CASHBACK ||
+    (isGPaySplitCat && refundClassification === RefundClassification.GPAY_SPLIT_CLOSE);
   const selectedExpense = candidateExpenses.find((e) => e.id === selectedExpenseId);
   const parsedTxAmount = parseFloat(txAmount) || 0;
   const isExceedingLimit =
     isRefundTx &&
     isLinkedClassification &&
     !!selectedExpense &&
-    parsedTxAmount > selectedExpense.remainingRefundable;
+    parsedTxAmount > selectedExpense.remainingRefundable + 0.001;
 
   useEffect(() => {
     if (effectiveCategories.length > 0) {
@@ -296,11 +325,7 @@ export function RecordTransactionModal({
         notes: txNotes.trim() || undefined,
         isPastRecorded,
         originalExpenseId:
-          isRefundTx &&
-          (refundClassification === RefundClassification.LINKED_REFUND ||
-            refundClassification === RefundClassification.PURCHASE_CASHBACK)
-            ? selectedExpenseId || undefined
-            : undefined,
+          isRefundTx && isLinkedClassification ? selectedExpenseId || undefined : undefined,
         refundClassification: isRefundTx ? refundClassification : undefined,
         idempotencyKey,
       };
@@ -327,7 +352,7 @@ export function RecordTransactionModal({
         onClose();
         emitDataChange('transactions');
         emitDataChange('accounts');
-        onSuccess();
+        onSuccess?.();
       } else {
         toast.error(json.error?.message || 'Failed to record transaction');
       }
@@ -340,22 +365,35 @@ export function RecordTransactionModal({
 
   return (
     <Dialog open={isOpen} onOpenChange={(open) => { if (!open) onClose(); }}>
-      <DialogContent className="max-w-lg max-h-[90vh] overflow-y-auto">
+      <DialogContent className="w-[calc(100vw-1.5rem)] sm:w-full max-w-lg max-h-[90vh] overflow-y-auto p-4 sm:p-6">
         <DialogHeader>
-          <DialogTitle>Record Transaction</DialogTitle>
+          <DialogTitle>
+            {defaultPastRecorded ? 'Record Past Transaction' : 'Record Transaction'}
+          </DialogTitle>
           <DialogDescription>
-            Manual financial posting with server-authoritative balance adjustment.
+            {defaultPastRecorded
+              ? 'Log a historical transaction without altering your current bank, cash, or card balances.'
+              : 'Manual financial posting with server-authoritative balance adjustment.'}
           </DialogDescription>
         </DialogHeader>
+
+        {isPastRecorded && (
+          <div className="rounded-lg border border-amber-500/35 bg-amber-500/10 p-3 text-xs text-amber-700 dark:text-amber-300 flex items-start gap-2.5">
+            <AlertCircle className="h-4 w-4 shrink-0 mt-0.5 text-amber-500" />
+            <p className="leading-relaxed">
+              <strong className="font-semibold">Past-Recorded Mode:</strong> Current bank, cash, and credit card balances will <strong>not</strong> change. This transaction will still appear in your records and reports.
+            </p>
+          </div>
+        )}
 
         <form onSubmit={handleCreateTransaction} className="space-y-4 pt-2">
           <div className="space-y-4">
             {/* 1. Transaction Type */}
-            <div className="grid grid-cols-3 gap-1.5 p-1 rounded-lg bg-muted">
+            <div className="grid grid-cols-3 gap-1 xsm:gap-1.5 p-1 rounded-lg bg-muted">
               <button
                 type="button"
                 onClick={() => setTxType(TransactionType.EXPENSE)}
-                className={`py-2 text-xs font-semibold rounded-md transition-all ${
+                className={`py-2 px-1 text-[11px] xsm:text-xs font-semibold rounded-md transition-all truncate ${
                   txType === TransactionType.EXPENSE
                     ? 'bg-[#CC0000] text-white shadow'
                     : 'text-muted-foreground hover:text-foreground'
@@ -443,7 +481,23 @@ export function RecordTransactionModal({
               <label className="text-xs font-semibold uppercase tracking-wider text-muted-foreground">
                 Category *
               </label>
-              <Select value={txCategory} onValueChange={setTxCategory}>
+              <Select
+                value={txCategory}
+                onValueChange={(val) => {
+                  setTxCategory(val);
+                  if (txType === TransactionType.INCOME) {
+                    const lower = val.trim().toLowerCase();
+                    if (lower === 'gpay split close') {
+                      setRefundClassification(RefundClassification.GPAY_SPLIT_CLOSE);
+                    } else if (
+                      lower === 'refunds received' &&
+                      refundClassification === RefundClassification.GPAY_SPLIT_CLOSE
+                    ) {
+                      setRefundClassification(RefundClassification.LINKED_REFUND);
+                    }
+                  }
+                }}
+              >
                 <SelectTrigger className="h-10 text-sm">
                   <SelectValue placeholder="Select Category" />
                 </SelectTrigger>
@@ -457,17 +511,21 @@ export function RecordTransactionModal({
               </Select>
             </div>
 
-            {/* Refund & Cashback Configuration */}
+            {/* Refund, Cashback & GPay Split Close Offset Configuration */}
             {isRefundTx && (
               <div className="rounded-lg border border-border bg-muted/20 p-3.5 space-y-3">
                 <div className="flex items-center gap-2">
-                  <RotateCcw className="h-4 w-4 text-foreground" />
+                  <RotateCcw className={`h-4 w-4 ${isGPaySplitCat ? 'text-purple-400' : 'text-foreground'}`} />
                   <span className="text-xs font-bold uppercase tracking-wider text-foreground">
-                    Refund & Cashback Offset
+                    {isGPaySplitCat
+                      ? 'Link to Original Expense / Expense Offset'
+                      : 'Refund & Cashback Offset'}
                   </span>
                 </div>
                 <p className="text-[11px] text-muted-foreground leading-relaxed">
-                  Refunds and purchase cashbacks offset your original expense records so your personal income and net spending stay accurate.
+                  {isGPaySplitCat
+                    ? 'Links this friend reimbursement to the shared expense so your bank/cash balance is credited once, your net expense drops accurately, and personal income stays unaffected.'
+                    : 'Refunds and purchase cashbacks offset your original expense records so your personal income and net spending stay accurate.'}
                 </p>
 
                 {/* Classification */}
@@ -491,18 +549,31 @@ export function RecordTransactionModal({
                       <SelectValue placeholder="Select Classification" />
                     </SelectTrigger>
                     <SelectContent>
-                      <SelectItem value={RefundClassification.LINKED_REFUND}>
-                        Linked Refund (Offsets a specific expense)
-                      </SelectItem>
-                      <SelectItem value={RefundClassification.PURCHASE_CASHBACK}>
-                        Purchase Cashback (Tied to a specific purchase)
-                      </SelectItem>
-                      <SelectItem value={RefundClassification.UNLINKED_REFUND}>
-                        Unlinked Refund (General return without tracked purchase)
-                      </SelectItem>
-                      <SelectItem value={RefundClassification.GENERAL_CASHBACK}>
-                        General Cashback (Card / bank reward)
-                      </SelectItem>
+                      {isGPaySplitCat ? (
+                        <>
+                          <SelectItem value={RefundClassification.GPAY_SPLIT_CLOSE}>
+                            Linked GPay Split Close (Reduces linked expense)
+                          </SelectItem>
+                          <SelectItem value={RefundClassification.UNLINKED_REFUND}>
+                            Unlinked Recovery (Without tracked expense)
+                          </SelectItem>
+                        </>
+                      ) : (
+                        <>
+                          <SelectItem value={RefundClassification.LINKED_REFUND}>
+                            Linked Refund (Offsets a specific expense)
+                          </SelectItem>
+                          <SelectItem value={RefundClassification.PURCHASE_CASHBACK}>
+                            Purchase Cashback (Tied to a specific purchase)
+                          </SelectItem>
+                          <SelectItem value={RefundClassification.UNLINKED_REFUND}>
+                            Unlinked Refund (General return without tracked purchase)
+                          </SelectItem>
+                          <SelectItem value={RefundClassification.GENERAL_CASHBACK}>
+                            General Cashback (Card / bank reward)
+                          </SelectItem>
+                        </>
+                      )}
                     </SelectContent>
                   </Select>
                 </div>
@@ -526,7 +597,6 @@ export function RecordTransactionModal({
                         value={candidateSearch}
                         onChange={(e) => {
                           setCandidateSearch(e.target.value);
-                          fetchRefundableCandidates(e.target.value);
                         }}
                         className="flex h-9 w-full rounded-md border border-input bg-background px-3 py-1.5 text-xs placeholder:text-muted-foreground focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring"
                       />
@@ -544,7 +614,7 @@ export function RecordTransactionModal({
                         onValueChange={(val) => {
                           setSelectedExpenseId(val);
                           const found = candidateExpenses.find((e) => e.id === val);
-                          if (found && (!txAmount || parseFloat(txAmount) <= 0)) {
+                          if (!isGPaySplitCat && found && (!txAmount || parseFloat(txAmount) <= 0)) {
                             setTxAmount(found.remainingRefundable.toString());
                           }
                         }}
@@ -589,7 +659,7 @@ export function RecordTransactionModal({
                           </button>
                         </div>
 
-                        <div className="grid grid-cols-3 gap-2 pt-1 border-t border-border/50 text-[11px]">
+                        <div className="grid grid-cols-1 xsm:grid-cols-3 gap-2 pt-1 border-t border-border/50 text-[11px]">
                           <div>
                             <span className="text-muted-foreground block">Original Amount:</span>
                             <span className="font-semibold text-foreground">

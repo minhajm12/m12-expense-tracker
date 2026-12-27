@@ -12,6 +12,7 @@ import {
   EmiOccurrenceStatus,
   UpcomingPaymentItem,
   UpcomingPaymentForecast,
+  getRecurringOccurrenceKey,
 } from '@finora/shared';
 import { getCycleKey } from './recurring';
 import { getUpcomingEmiItemsForForecast } from '../services/emi-schedule';
@@ -38,18 +39,24 @@ export const getUpcomingMonthlyForecast = async (req: Request, res: Response): P
       ? req.query.month
       : getCycleKey(new Date(), 'Asia/Kolkata');
 
-  // 1. Ensure any active monthly recurring rules due in targetMonth have occurrence records
+  // 1. Ensure any active recurring rules due in targetMonth have occurrence records
   const activeRules = await RecurringTransaction.find({ userId, isActive: true });
   for (const rule of activeRules) {
     const ruleKey = getCycleKey(rule.nextExecutionDate, 'Asia/Kolkata');
     if (ruleKey === targetMonth) {
+      const occKey = getRecurringOccurrenceKey(
+        rule.nextExecutionDate,
+        rule.frequency,
+        rule.customIntervalUnit,
+        'Asia/Kolkata'
+      );
       await RecurringOccurrence.findOneAndUpdate(
-        { recurringRuleId: rule._id, occurrenceKey: targetMonth },
+        { recurringRuleId: rule._id, occurrenceKey: occKey },
         {
           $setOnInsert: {
             userId,
             recurringRuleId: rule._id,
-            occurrenceKey: targetMonth,
+            occurrenceKey: occKey,
             scheduledDate: rule.nextExecutionDate,
             status: 'DUE',
             originalAmount: rule.amount,
@@ -62,7 +69,10 @@ export const getUpcomingMonthlyForecast = async (req: Request, res: Response): P
 
   const recurringOccurrences = await RecurringOccurrence.find({
     userId,
-    occurrenceKey: targetMonth,
+    $or: [
+      { occurrenceKey: targetMonth },
+      { occurrenceKey: { $regex: `^${targetMonth}-` } },
+    ],
     status: { $in: ['DUE', 'LOGGED', 'SKIPPED'] },
   }).populate('recurringRuleId');
 
@@ -75,6 +85,10 @@ export const getUpcomingMonthlyForecast = async (req: Request, res: Response): P
     if (!rule) continue;
     const isPaid = occ.status === 'LOGGED';
     const isSkipped = occ.status === 'SKIPPED';
+    // Exclude unfulfilled DUE occurrences for paused/inactive/completed/cancelled rules
+    if (!isPaid && !isSkipped && (!rule.isActive || rule.status === 'completed' || rule.status === 'cancelled')) {
+      continue;
+    }
     const expected = occ.originalAmount || rule.amount;
     const actual = isPaid ? (occ.actualAmount ?? expected) : undefined;
 
@@ -94,7 +108,7 @@ export const getUpcomingMonthlyForecast = async (req: Request, res: Response): P
       actualAmount: actual,
       status: isPaid ? 'paid' : isSkipped ? 'skipped' : 'unpaid',
       ruleId: rule._id.toString(),
-      occurrenceKey: targetMonth,
+      occurrenceKey: occ.occurrenceKey,
       occurrenceId: occ._id.toString(),
       paymentMethod: occ.paymentMethod || rule.paymentMethod,
       accountId: occ.accountId ? occ.accountId.toString() : rule.accountId ? rule.accountId.toString() : undefined,

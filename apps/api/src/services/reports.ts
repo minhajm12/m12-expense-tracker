@@ -12,6 +12,10 @@ import {
   TransactionType,
   TransactionStatus,
   RefundClassification,
+  NON_PERSONAL_INCOME_CLASSIFICATIONS,
+  isNonPersonalIncomeTx,
+  isRefundCategoryName,
+  isGPaySplitCloseCategory,
   PaymentMethod,
   EmiOccurrenceStatus,
   InvestmentStatus,
@@ -243,9 +247,14 @@ export async function getFinancialReport(
   }
 
   const [transactions, bankAccounts, creditCards, wonInvestments] = await Promise.all([
-    Transaction.find(query).sort({ date: 1 }),
-    BankAccount.find({ userId }),
-    CreditCard.find({ userId }),
+    Transaction.find(query)
+      .select(
+        '_id title amount date category subcategory paymentMethod paymentChannel notes type refundClassification originalExpenseId emiRuleId recurringRuleId investmentId investmentContributionId accountId creditCardId'
+      )
+      .sort({ date: 1 })
+      .lean(),
+    BankAccount.find({ userId }).select('_id accountName').lean(),
+    CreditCard.find({ userId }).select('_id cardNickname').lean(),
     Investment.find({
       userId,
       $or: [
@@ -253,7 +262,9 @@ export async function getFinancialReport(
         { status: InvestmentStatus.WON },
         { winningDate: { $exists: true, $ne: null } },
       ],
-    }).select('_id'),
+    })
+      .select('_id')
+      .lean(),
   ]);
 
   const wonInvestmentIdSet = new Set(wonInvestments.map((inv: { _id: mongoose.Types.ObjectId }) => inv._id.toString()));
@@ -263,11 +274,13 @@ export async function getFinancialReport(
       ? await InvestmentContribution.find({
           userId,
           investmentId: { $in: Array.from(wonInvestments.map((inv: { _id: mongoose.Types.ObjectId }) => inv._id)) },
-        }).select('_id')
+        })
+          .select('_id')
+          .lean()
       : [];
   const wonContributionIdSet = new Set(wonContributions.map((c: { _id: mongoose.Types.ObjectId }) => c._id.toString()));
 
-  const isWonChitInvestmentTx = (tx: ITransaction) => {
+  const isWonChitInvestmentTx = (tx: any) => {
     if (tx.type !== TransactionType.INVESTMENT) return false;
     if (tx.investmentId && wonInvestmentIdSet.has(tx.investmentId.toString())) return true;
     if (tx.investmentContributionId && wonContributionIdSet.has(tx.investmentContributionId.toString()))
@@ -277,7 +290,7 @@ export async function getFinancialReport(
 
   // Authoritative active reporting transactions:
   // Won external chits are excluded from active investment calculations, breakdowns, and ledgers in Main Reports
-  const reportTransactions = transactions.filter((tx: ITransaction) => !isWonChitInvestmentTx(tx));
+  const reportTransactions = transactions.filter((tx: any) => !isWonChitInvestmentTx(tx));
 
   const accountMap = new Map(bankAccounts.map((a: { _id: mongoose.Types.ObjectId; accountName: string }) => [a._id.toString(), a.accountName]));
   const cardMap = new Map(creditCards.map((c: { _id: mongoose.Types.ObjectId; cardNickname: string }) => [c._id.toString(), c.cardNickname]));
@@ -302,14 +315,19 @@ export async function getFinancialReport(
 
   // Query linked refunds for any expenses in reportTransactions
   const expenseIds = reportTransactions
-    .filter((tx: ITransaction) => tx.type === TransactionType.EXPENSE)
-    .map((tx: ITransaction) => tx._id);
+    .filter((tx: any) => tx.type === TransactionType.EXPENSE)
+    .map((tx: any) => tx._id);
 
-  const linkedRefunds = await Transaction.find({
-    userId,
-    originalExpenseId: { $in: expenseIds },
-    status: { $ne: TransactionStatus.CANCELLED },
-  });
+  const linkedRefunds =
+    expenseIds.length > 0
+      ? await Transaction.find({
+          userId,
+          originalExpenseId: { $in: expenseIds },
+          status: { $ne: TransactionStatus.CANCELLED },
+        })
+          .select('amount originalExpenseId')
+          .lean()
+      : [];
 
   const expenseRefundCentsMap = new Map<string, number>();
   for (const r of linkedRefunds) {
@@ -333,12 +351,7 @@ export async function getFinancialReport(
     const monthData = monthMap.get(monthKey)!;
 
     if (tx.type === TransactionType.INCOME) {
-      const isRefundTx =
-        tx.category === 'Refunds received' ||
-        tx.refundClassification === RefundClassification.LINKED_REFUND ||
-        tx.refundClassification === RefundClassification.UNLINKED_REFUND ||
-        tx.refundClassification === RefundClassification.PURCHASE_CASHBACK;
-      if (!isRefundTx) {
+      if (!isNonPersonalIncomeTx(tx)) {
         totalIncomeCents += amountCents;
         monthData.incomeCents += amountCents;
       }
@@ -706,11 +719,10 @@ export async function getMonthlyIncomeSummary(
 
     allIncomeTotal = safeAdd(allIncomeTotal, tx.amount);
 
-    const isRefundTx =
-      cat.trim().toLowerCase() === 'refunds received' ||
-      tx.refundClassification === RefundClassification.LINKED_REFUND ||
-      tx.refundClassification === RefundClassification.UNLINKED_REFUND ||
-      tx.refundClassification === RefundClassification.PURCHASE_CASHBACK;
+    const isRefundTx = isNonPersonalIncomeTx({
+      category: cat,
+      refundClassification: tx.refundClassification,
+    });
 
     if (isRefundTx) {
       totalRefundsReceived = safeAdd(totalRefundsReceived, tx.amount);
@@ -758,11 +770,7 @@ export async function getMonthlyIncomeSummary(
   const prevIncomeCategoryMap = new Map<string, { total: number; count: number }>();
   let prevTotal = 0;
   for (const ptx of prevTransactions) {
-    const isPrevRefund =
-      (ptx.category || '').trim().toLowerCase() === 'refunds received' ||
-      ptx.refundClassification === RefundClassification.LINKED_REFUND ||
-      ptx.refundClassification === RefundClassification.UNLINKED_REFUND ||
-      ptx.refundClassification === RefundClassification.PURCHASE_CASHBACK;
+    const isPrevRefund = isNonPersonalIncomeTx(ptx);
     if (!isPrevRefund && configuredSet.has((ptx.category || '').trim().toLowerCase())) {
       prevTotal = safeAdd(prevTotal, ptx.amount);
     }
@@ -780,7 +788,7 @@ export async function getMonthlyIncomeSummary(
   // Build category breakdown with monthly comparison metrics
   const categoryBreakdown: MonthlyIncomeCategoryBreakdown[] = Array.from(categoryMap.entries())
     .map(([category, data]) => {
-      const isRefundCat = category.trim().toLowerCase() === 'refunds received';
+      const isRefundCat = isRefundCategoryName(category) || isGPaySplitCloseCategory(category);
       const isConfigured = !isRefundCat && configuredSet.has(category.trim().toLowerCase());
       const prevEntry = prevIncomeCategoryMap.get(category.trim().toLowerCase());
       const previousAmount = prevEntry ? prevEntry.total : 0;
@@ -894,13 +902,9 @@ export async function getMonthlyIncomeSummary(
     },
     {
       $match: {
-        catLower: { $in: configuredLowerList, $ne: 'refunds received' },
+        catLower: { $in: configuredLowerList, $nin: ['refunds received', 'gpay split close'] },
         refundClassification: {
-          $nin: [
-            RefundClassification.LINKED_REFUND,
-            RefundClassification.UNLINKED_REFUND,
-            RefundClassification.PURCHASE_CASHBACK,
-          ],
+          $nin: [...NON_PERSONAL_INCOME_CLASSIFICATIONS],
         },
       },
     },
@@ -1012,20 +1016,25 @@ export async function getMonthlyExpensesSummary(
     .map((tx: any) => tx._id);
 
   const [linkedRefundsDocs, unlinkedRefundsList] = await Promise.all([
-    Transaction.find({
-      userId,
-      originalExpenseId: { $in: expenseIds },
-      status: { $ne: TransactionStatus.CANCELLED },
-    })
-      .sort({ date: -1 })
-      .lean(),
+    expenseIds.length > 0
+      ? Transaction.find({
+          userId,
+          originalExpenseId: { $in: expenseIds },
+          status: { $ne: TransactionStatus.CANCELLED },
+        })
+          .select('_id title amount date paymentMethod refundClassification originalExpenseId')
+          .sort({ date: -1 })
+          .lean()
+      : Promise.resolve([]),
     Transaction.find({
       userId,
       status: TransactionStatus.COMPLETED,
       type: TransactionType.INCOME,
       refundClassification: RefundClassification.UNLINKED_REFUND,
       date: { $gte: startDate, $lte: endDate },
-    }).lean(),
+    })
+      .select('amount')
+      .lean(),
   ]);
 
   const bankMap = new Map(bankAccounts.map((a) => [a._id.toString(), a.accountName]));

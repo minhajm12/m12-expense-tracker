@@ -7,6 +7,7 @@ import { sendSuccess, sendError, AppError } from '../utils/api-response';
 import {
   TransactionType,
   TransactionStatus,
+  NON_PERSONAL_INCOME_CLASSIFICATIONS,
   fromCents,
   toCents,
   safeSubtract,
@@ -277,8 +278,8 @@ export const getCategoryWiseAnalytics = async (req: Request, res: Response): Pro
   // Ensure user categories exist
   await ensureUserCategories(userId);
 
-  // Fetch all user categories for this type
-  const userCategories = await Category.find({ userId, type });
+  // Fetch all user categories for this type (lean)
+  const userCategories = await Category.find({ userId, type }).lean();
   const categoryMap = new Map<string, {
     categoryDoc: typeof userCategories[0];
     count: number;
@@ -314,18 +315,18 @@ export const getCategoryWiseAnalytics = async (req: Request, res: Response): Pro
       type: TransactionType.EXPENSE,
       status: TransactionStatus.COMPLETED,
       ...dateFilter,
-    });
+    })
+      .select('_id amount category categoryId')
+      .lean();
 
-    // 2. Find all eligible linked refunds for these expenses
+    // 2. Find all eligible linked offsets (refunds, purchase cashback, GPay Split Close) for these expenses
     const expenseIds = expenseTxs.map((t) => t._id);
     const linkedRefunds = expenseIds.length > 0
       ? await Transaction.find({
           userId,
-          type: TransactionType.INCOME,
-          category: 'Refunds received',
           originalExpenseId: { $in: expenseIds },
-          status: TransactionStatus.COMPLETED,
-        })
+          status: { $ne: TransactionStatus.CANCELLED },
+        }).select('amount originalExpenseId').lean()
       : [];
 
     const refundByExpenseId = new Map<string, number>();
@@ -452,14 +453,15 @@ export const getCategoryWiseAnalytics = async (req: Request, res: Response): Pro
     });
   } else {
     // Income type
-    // 1. Find completed income transactions (strictly exclude 'Refunds received', with optional month range)
+    // 1. Find completed income transactions (strictly exclude refunds & GPay Split Close recoveries)
     const incomeTxs = await Transaction.find({
       userId,
       type: TransactionType.INCOME,
-      category: { $ne: 'Refunds received' },
+      category: { $nin: [/^refunds received$/i, /^gpay split close$/i] },
+      refundClassification: { $nin: [...NON_PERSONAL_INCOME_CLASSIFICATIONS] },
       status: TransactionStatus.COMPLETED,
       ...dateFilter,
-    });
+    }).lean();
 
     for (const tx of incomeTxs) {
       const amountCents = toCents(tx.amount);
@@ -609,10 +611,11 @@ async function computeCategoryComparison(
 
   if (type === 'income') {
     if (!categoryId) {
-      baseMatcher.category = { $ne: 'Refunds received', $in: ['Uncategorized', null, ''] };
+      baseMatcher.category = { $in: ['Uncategorized', null, ''] };
     } else {
-      baseMatcher.category = { $ne: 'Refunds received' };
+      baseMatcher.category = { $nin: [/^refunds received$/i, /^gpay split close$/i] };
     }
+    baseMatcher.refundClassification = { $nin: [...NON_PERSONAL_INCOME_CLASSIFICATIONS] };
   }
 
   // Fetch current month and previous month transactions in parallel
@@ -629,20 +632,20 @@ async function computeCategoryComparison(
     const prevTxIds = prevTxs.map((t) => t._id);
 
     const [curRefunds, prevRefunds] = await Promise.all([
-      Transaction.find({
-        userId,
-        type: TransactionType.INCOME,
-        category: 'Refunds received',
-        originalExpenseId: { $in: curTxIds },
-        status: TransactionStatus.COMPLETED,
-      }),
-      Transaction.find({
-        userId,
-        type: TransactionType.INCOME,
-        category: 'Refunds received',
-        originalExpenseId: { $in: prevTxIds },
-        status: TransactionStatus.COMPLETED,
-      }),
+      curTxIds.length > 0
+        ? Transaction.find({
+            userId,
+            originalExpenseId: { $in: curTxIds },
+            status: { $ne: TransactionStatus.CANCELLED },
+          }).select('amount originalExpenseId').lean()
+        : Promise.resolve([]),
+      prevTxIds.length > 0
+        ? Transaction.find({
+            userId,
+            originalExpenseId: { $in: prevTxIds },
+            status: { $ne: TransactionStatus.CANCELLED },
+          }).select('amount originalExpenseId').lean()
+        : Promise.resolve([]),
     ]);
 
     const curRefundMap = new Map<string, number>();
@@ -736,22 +739,23 @@ export const getCategoryDetails = async (req: Request, res: Response): Promise<v
     };
 
     if (type === 'income') {
-      filter.category = { $ne: 'Refunds received', $in: ['Uncategorized', null, ''] };
+      filter.category = { $in: ['Uncategorized', null, ''] };
+      filter.refundClassification = { $nin: [...NON_PERSONAL_INCOME_CLASSIFICATIONS] };
     }
 
-    const txs = await Transaction.find(filter);
+    const txs = await Transaction.find(filter).lean();
     let totalCents = 0;
     let grossCents = 0;
     let refundCents = 0;
 
     if (type === 'expense') {
-      const linkedRefunds = await Transaction.find({
-        userId,
-        type: TransactionType.INCOME,
-        category: 'Refunds received',
-        originalExpenseId: { $in: txs.map((t) => t._id) },
-        status: TransactionStatus.COMPLETED,
-      });
+      const linkedRefunds = txs.length > 0
+        ? await Transaction.find({
+            userId,
+            originalExpenseId: { $in: txs.map((t) => t._id) },
+            status: { $ne: TransactionStatus.CANCELLED },
+          }).select('amount originalExpenseId').lean()
+        : [];
 
       const refundMap = new Map<string, number>();
       for (const r of linkedRefunds) {
@@ -830,13 +834,13 @@ export const getCategoryDetails = async (req: Request, res: Response): Promise<v
   let refundCents = 0;
 
   if (category.type === 'expense') {
-    const linkedRefunds = await Transaction.find({
-      userId,
-      type: TransactionType.INCOME,
-      category: 'Refunds received',
-      originalExpenseId: { $in: txs.map((t) => t._id) },
-      status: TransactionStatus.COMPLETED,
-    });
+    const linkedRefunds = txs.length > 0
+      ? await Transaction.find({
+          userId,
+          originalExpenseId: { $in: txs.map((t) => t._id) },
+          status: { $ne: TransactionStatus.CANCELLED },
+        }).select('amount originalExpenseId').lean()
+      : [];
 
     const refundMap = new Map<string, number>();
     for (const r of linkedRefunds) {
@@ -959,11 +963,9 @@ export const getCategoryTransactions = async (req: Request, res: Response): Prom
     const txIds = txList.map((t) => t.id);
     const linkedRefunds = await Transaction.find({
       userId,
-      type: TransactionType.INCOME,
-      category: 'Refunds received',
       originalExpenseId: { $in: txIds },
-      status: TransactionStatus.COMPLETED,
-    });
+      status: { $ne: TransactionStatus.CANCELLED },
+    }).select('amount originalExpenseId').lean();
 
     const refundByExpense = new Map<string, number>();
     for (const r of linkedRefunds) {

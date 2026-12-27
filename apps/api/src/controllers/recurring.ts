@@ -11,8 +11,13 @@ import {
   TransactionType,
   TransactionStatus,
   RecurringFrequency,
+  CustomFrequencyUnit,
+  CUSTOM_FREQUENCY_BOUNDS,
   PaymentMethod,
   PaymentChannel,
+  computeNextRecurringDate,
+  getRecurringOccurrenceKey,
+  isSubMonthlyRecurring,
   toCents,
   fromCents,
   safeSubtract,
@@ -35,23 +40,36 @@ export function getCycleKey(dateInput: Date | string = new Date(), timeZone: str
   return formatter.format(d);
 }
 
-function computeNextDueDate(currentDate: Date, frequency: RecurringFrequency): Date {
-  const next = new Date(currentDate);
-  switch (frequency) {
-    case RecurringFrequency.WEEKLY:
-      next.setDate(next.getDate() + 7);
-      break;
-    case RecurringFrequency.MONTHLY:
-      next.setMonth(next.getMonth() + 1);
-      break;
-    case RecurringFrequency.QUARTERLY:
-      next.setMonth(next.getMonth() + 3);
-      break;
-    case RecurringFrequency.YEARLY:
-      next.setFullYear(next.getFullYear() + 1);
-      break;
+function validateCustomFrequencyFields(
+  frequency: RecurringFrequency,
+  customIntervalValue?: number | null,
+  customIntervalUnit?: CustomFrequencyUnit | string | null
+): void {
+  if (frequency !== RecurringFrequency.CUSTOM) return;
+  if (
+    !customIntervalUnit ||
+    !Object.values(CustomFrequencyUnit).includes(customIntervalUnit as CustomFrequencyUnit)
+  ) {
+    throw new AppError(
+      'Custom frequency unit (days, weeks, or months) is required',
+      400,
+      'INVALID_CUSTOM_FREQUENCY_UNIT'
+    );
   }
-  return next;
+  const unit = customIntervalUnit as CustomFrequencyUnit;
+  const bounds = CUSTOM_FREQUENCY_BOUNDS[unit];
+  if (
+    typeof customIntervalValue !== 'number' ||
+    !Number.isInteger(customIntervalValue) ||
+    customIntervalValue < bounds.min ||
+    customIntervalValue > bounds.max
+  ) {
+    throw new AppError(
+      `Custom interval for ${unit} must be a whole number between ${bounds.min} and ${bounds.max}`,
+      400,
+      'INVALID_CUSTOM_FREQUENCY_VALUE'
+    );
+  }
 }
 
 export const getRecurringRules = async (
@@ -61,29 +79,62 @@ export const getRecurringRules = async (
 ): Promise<void> => {
   try {
     const userId = new mongoose.Types.ObjectId(req.user!._id);
-    const rules = await RecurringTransaction.find({ userId }).sort({ nextExecutionDate: 1 });
+    const rules = await RecurringTransaction.find({ userId })
+      .sort({ nextExecutionDate: 1 })
+      .lean();
 
-    const currentCycleKey = getCycleKey(new Date(), 'Asia/Kolkata');
+    const currentMonthKey = getCycleKey(new Date(), 'Asia/Kolkata');
     const ruleIds = rules.map((r) => r._id);
+    const ruleCycleKeys = Array.from(
+      new Set(
+        rules.map((r) =>
+          getRecurringOccurrenceKey(r.nextExecutionDate, r.frequency, r.customIntervalUnit, 'Asia/Kolkata')
+        )
+      )
+    );
 
-    const occurrences = await RecurringOccurrence.find({
-      userId,
-      recurringRuleId: { $in: ruleIds },
-      occurrenceKey: currentCycleKey,
-    });
-    const occMap = new Map<string, any>();
+    const occurrences =
+      ruleIds.length > 0
+        ? await RecurringOccurrence.find({
+            userId,
+            recurringRuleId: { $in: ruleIds },
+            $or: [
+              { occurrenceKey: currentMonthKey },
+              { occurrenceKey: { $in: ruleCycleKeys } },
+            ],
+          })
+            .select('recurringRuleId occurrenceKey status transactionId')
+            .lean()
+        : [];
+
+    const occMapByRuleAndKey = new Map<string, any>();
     for (const occ of occurrences) {
-      occMap.set(occ.recurringRuleId.toString(), occ);
+      occMapByRuleAndKey.set(`${occ.recurringRuleId.toString()}:${occ.occurrenceKey}`, occ);
     }
 
-    const rulesData = rules.map((r) => {
-      const obj: any = r.toJSON();
-      const occ = occMap.get(r._id.toString());
+    const rulesData = rules.map((r: any) => {
+      const obj: any = {
+        ...r,
+        id: r._id.toString(),
+        userId: r.userId.toString(),
+        accountId: r.accountId ? r.accountId.toString() : undefined,
+        creditCardId: r.creditCardId ? r.creditCardId.toString() : undefined,
+        destinationAccountId: r.destinationAccountId
+          ? r.destinationAccountId.toString()
+          : undefined,
+      };
+      delete obj._id;
+      delete obj.__v;
+      const isSubMonthly = isSubMonthlyRecurring(r.frequency, r.customIntervalUnit);
+      const activeKey = isSubMonthly
+        ? getRecurringOccurrenceKey(r.nextExecutionDate, r.frequency, r.customIntervalUnit, 'Asia/Kolkata')
+        : currentMonthKey;
+      const occ = occMapByRuleAndKey.get(`${r._id.toString()}:${activeKey}`);
       const isLogged = occ?.status === 'LOGGED';
       const isSkipped = occ?.status === 'SKIPPED';
       obj.isLoggedForCurrentMonth = isLogged;
       obj.isSkippedForCurrentMonth = isSkipped;
-      obj.currentMonthCycleKey = currentCycleKey;
+      obj.currentMonthCycleKey = activeKey;
       obj.currentMonthOccurrenceStatus = occ?.status || 'DUE';
       obj.currentMonthTransactionId = occ?.transactionId ? occ.transactionId.toString() : undefined;
       return obj;
@@ -134,6 +185,12 @@ export const createRecurringRule = async (
     const validatedData = createRecurringSchema.parse(req.body);
     const userId = new mongoose.Types.ObjectId(req.user!._id);
 
+    validateCustomFrequencyFields(
+      validatedData.frequency,
+      validatedData.customIntervalValue,
+      validatedData.customIntervalUnit
+    );
+
     const rule = await RecurringTransaction.create({
       userId,
       title: validatedData.title,
@@ -141,27 +198,56 @@ export const createRecurringRule = async (
       type: validatedData.type,
       category: validatedData.category,
       frequency: validatedData.frequency,
+      customIntervalValue:
+        validatedData.frequency === RecurringFrequency.CUSTOM
+          ? validatedData.customIntervalValue ?? undefined
+          : undefined,
+      customIntervalUnit:
+        validatedData.frequency === RecurringFrequency.CUSTOM
+          ? validatedData.customIntervalUnit ?? undefined
+          : undefined,
       paymentMethod: validatedData.paymentMethod,
       paymentChannel: validatedData.paymentChannel,
-      accountId: validatedData.accountId ? new mongoose.Types.ObjectId(validatedData.accountId) : undefined,
-      creditCardId: validatedData.creditCardId
-        ? new mongoose.Types.ObjectId(validatedData.creditCardId)
-        : undefined,
+      accountId:
+        validatedData.paymentMethod === PaymentMethod.CREDIT_CARD ||
+        validatedData.paymentMethod === PaymentMethod.CASH
+          ? undefined
+          : validatedData.accountId
+          ? new mongoose.Types.ObjectId(validatedData.accountId)
+          : undefined,
+      creditCardId:
+        validatedData.paymentMethod === PaymentMethod.CREDIT_CARD && validatedData.creditCardId
+          ? new mongoose.Types.ObjectId(validatedData.creditCardId)
+          : undefined,
+      startDate: validatedData.startDate ? parseDateInput(validatedData.startDate) : undefined,
+      endDate: validatedData.endDate ? parseDateInput(validatedData.endDate) : undefined,
       nextExecutionDate: parseDateInput(validatedData.nextExecutionDate),
       notes: validatedData.notes,
       isActive: validatedData.isActive ?? true,
-      status: (validatedData as any).status ?? 'active',
-      isFlexibleDate: (validatedData as any).isFlexibleDate ?? false,
+      status: validatedData.status ?? 'active',
+      isFlexibleDate: validatedData.isFlexibleDate ?? false,
     });
 
-    const initialCycleKey = getCycleKey(rule.nextExecutionDate, 'Asia/Kolkata');
-    await RecurringOccurrence.create({
-      userId,
-      recurringRuleId: rule._id,
-      occurrenceKey: initialCycleKey,
-      scheduledDate: rule.nextExecutionDate,
-      status: 'DUE',
-    });
+    const initialCycleKey = getRecurringOccurrenceKey(
+      rule.nextExecutionDate,
+      rule.frequency,
+      rule.customIntervalUnit,
+      'Asia/Kolkata'
+    );
+    await RecurringOccurrence.findOneAndUpdate(
+      { recurringRuleId: rule._id, occurrenceKey: initialCycleKey },
+      {
+        $setOnInsert: {
+          userId,
+          recurringRuleId: rule._id,
+          occurrenceKey: initialCycleKey,
+          scheduledDate: rule.nextExecutionDate,
+          status: 'DUE',
+          originalAmount: rule.amount,
+        },
+      },
+      { upsert: true }
+    );
 
     res.status(201).json({
       success: true,
@@ -187,47 +273,188 @@ export const updateRecurringRule = async (
     const validatedData = updateRecurringSchema.parse(req.body);
     const userId = new mongoose.Types.ObjectId(req.user!._id);
 
+    const existingRule = await RecurringTransaction.findOne({ _id: id, userId });
+    if (!existingRule) {
+      throw new AppError('Recurring schedule not found', 404, 'NOT_FOUND');
+    }
+
+    const previousCycleKey = getRecurringOccurrenceKey(
+      existingRule.nextExecutionDate,
+      existingRule.frequency,
+      existingRule.customIntervalUnit,
+      'Asia/Kolkata'
+    );
+
+    const effectiveFrequency = validatedData.frequency ?? existingRule.frequency;
+    const effectiveIntervalValue =
+      effectiveFrequency === RecurringFrequency.CUSTOM
+        ? validatedData.customIntervalValue !== undefined
+          ? validatedData.customIntervalValue
+          : existingRule.customIntervalValue
+        : undefined;
+    const effectiveIntervalUnit =
+      effectiveFrequency === RecurringFrequency.CUSTOM
+        ? validatedData.customIntervalUnit !== undefined
+          ? validatedData.customIntervalUnit
+          : existingRule.customIntervalUnit
+        : undefined;
+
+    validateCustomFrequencyFields(effectiveFrequency, effectiveIntervalValue, effectiveIntervalUnit);
+
+    // Determine effective payment method and clean up mutually exclusive account/card links
+    const effectivePaymentMethod = validatedData.paymentMethod ?? existingRule.paymentMethod;
     const updateFields: Record<string, any> = {};
+    const unsetFields: Record<string, 1> = {};
+
     if (validatedData.title !== undefined) updateFields.title = validatedData.title;
     if (validatedData.amount !== undefined) updateFields.amount = validatedData.amount;
     if (validatedData.type !== undefined) updateFields.type = validatedData.type;
     if (validatedData.category !== undefined) updateFields.category = validatedData.category;
     if (validatedData.frequency !== undefined) updateFields.frequency = validatedData.frequency;
+    if (effectiveFrequency === RecurringFrequency.CUSTOM) {
+      updateFields.customIntervalValue = effectiveIntervalValue;
+      updateFields.customIntervalUnit = effectiveIntervalUnit;
+    } else if (validatedData.frequency !== undefined) {
+      unsetFields.customIntervalValue = 1;
+      unsetFields.customIntervalUnit = 1;
+    }
     if (validatedData.paymentMethod !== undefined) updateFields.paymentMethod = validatedData.paymentMethod;
     if (validatedData.paymentChannel !== undefined) updateFields.paymentChannel = validatedData.paymentChannel;
-    if (validatedData.accountId !== undefined) {
-      updateFields.accountId = validatedData.accountId
-        ? new mongoose.Types.ObjectId(validatedData.accountId)
-        : null;
+
+    if (effectivePaymentMethod === PaymentMethod.CREDIT_CARD) {
+      unsetFields.accountId = 1;
+      if (validatedData.creditCardId !== undefined) {
+        if (validatedData.creditCardId) {
+          updateFields.creditCardId = new mongoose.Types.ObjectId(validatedData.creditCardId);
+        } else {
+          unsetFields.creditCardId = 1;
+        }
+      }
+    } else if (effectivePaymentMethod === PaymentMethod.CASH) {
+      unsetFields.creditCardId = 1;
+      if (validatedData.accountId === null || validatedData.accountId === '') {
+        unsetFields.accountId = 1;
+      } else if (validatedData.accountId !== undefined) {
+        updateFields.accountId = new mongoose.Types.ObjectId(validatedData.accountId);
+      } else {
+        unsetFields.accountId = 1;
+      }
+    } else {
+      unsetFields.creditCardId = 1;
+      if (validatedData.accountId !== undefined) {
+        if (validatedData.accountId) {
+          updateFields.accountId = new mongoose.Types.ObjectId(validatedData.accountId);
+        } else {
+          unsetFields.accountId = 1;
+        }
+      }
     }
-    if (validatedData.creditCardId !== undefined) {
-      updateFields.creditCardId = validatedData.creditCardId
-        ? new mongoose.Types.ObjectId(validatedData.creditCardId)
-        : null;
+
+    if (validatedData.startDate !== undefined) {
+      if (validatedData.startDate) {
+        updateFields.startDate = parseDateInput(validatedData.startDate);
+      } else {
+        unsetFields.startDate = 1;
+      }
+    }
+    if (validatedData.endDate !== undefined) {
+      if (validatedData.endDate) {
+        updateFields.endDate = parseDateInput(validatedData.endDate);
+      } else {
+        unsetFields.endDate = 1;
+      }
     }
     if (validatedData.nextExecutionDate !== undefined) {
       updateFields.nextExecutionDate = parseDateInput(validatedData.nextExecutionDate);
     }
     if (validatedData.notes !== undefined) updateFields.notes = validatedData.notes;
-    if (validatedData.isActive !== undefined) updateFields.isActive = validatedData.isActive;
-    if ((validatedData as any).isFlexibleDate !== undefined) {
-      updateFields.isFlexibleDate = (validatedData as any).isFlexibleDate;
+    if (validatedData.isFlexibleDate !== undefined) {
+      updateFields.isFlexibleDate = validatedData.isFlexibleDate;
     }
-    if ((validatedData as any).status !== undefined) {
-      updateFields.status = (validatedData as any).status;
-      if ((validatedData as any).status === 'completed' || (validatedData as any).status === 'cancelled') {
+
+    if (validatedData.isActive !== undefined) {
+      updateFields.isActive = validatedData.isActive;
+    }
+    if (validatedData.status !== undefined) {
+      updateFields.status = validatedData.status;
+      if (validatedData.status === 'completed' || validatedData.status === 'cancelled') {
         updateFields.isActive = false;
+      } else if (validatedData.status === 'active' && validatedData.isActive === undefined) {
+        updateFields.isActive = true;
       }
     }
 
+    const updateOp: Record<string, any> = {};
+    if (Object.keys(updateFields).length > 0) updateOp.$set = updateFields;
+    if (Object.keys(unsetFields).length > 0) updateOp.$unset = unsetFields;
+
     const rule = await RecurringTransaction.findOneAndUpdate(
       { _id: id, userId },
-      { $set: updateFields },
+      updateOp,
       { new: true }
     );
 
     if (!rule) {
       throw new AppError('Recurring schedule not found', 404, 'NOT_FOUND');
+    }
+
+    // Safely synchronize unfulfilled DUE occurrences ONLY (never touch LOGGED/SKIPPED or historical Transactions)
+    const nextCycleKey = getRecurringOccurrenceKey(
+      rule.nextExecutionDate,
+      rule.frequency,
+      rule.customIntervalUnit,
+      'Asia/Kolkata'
+    );
+    const isStopped = rule.status === 'completed' || rule.status === 'cancelled';
+
+    if (isStopped) {
+      await RecurringOccurrence.deleteMany({
+        recurringRuleId: rule._id,
+        userId,
+        status: 'DUE',
+      });
+    } else if (rule.isActive) {
+      if (previousCycleKey !== nextCycleKey) {
+        await RecurringOccurrence.deleteOne({
+          recurringRuleId: rule._id,
+          userId,
+          occurrenceKey: previousCycleKey,
+          status: 'DUE',
+        });
+      }
+
+      // If an unfulfilled DUE occurrence already exists for nextCycleKey, sync scheduledDate/originalAmount
+      const updatedDue = await RecurringOccurrence.findOneAndUpdate(
+        {
+          recurringRuleId: rule._id,
+          userId,
+          occurrenceKey: nextCycleKey,
+          status: 'DUE',
+        },
+        {
+          $set: {
+            scheduledDate: rule.nextExecutionDate,
+            originalAmount: rule.amount,
+          },
+        }
+      );
+
+      if (!updatedDue) {
+        await RecurringOccurrence.findOneAndUpdate(
+          { recurringRuleId: rule._id, occurrenceKey: nextCycleKey },
+          {
+            $setOnInsert: {
+              userId,
+              recurringRuleId: rule._id,
+              occurrenceKey: nextCycleKey,
+              scheduledDate: rule.nextExecutionDate,
+              status: 'DUE',
+              originalAmount: rule.amount,
+            },
+          },
+          { upsert: true }
+        );
+      }
     }
 
     res.status(200).json({
@@ -305,7 +532,14 @@ export const executeRecurringRule = async (
       updateDefaultPaymentSettings,
     } = req.body || {};
 
-    const cycleKey = occurrenceKey || getCycleKey(rule.nextExecutionDate, 'Asia/Kolkata');
+    const cycleKey =
+      occurrenceKey ||
+      getRecurringOccurrenceKey(
+        rule.nextExecutionDate,
+        rule.frequency,
+        rule.customIntervalUnit,
+        'Asia/Kolkata'
+      );
 
     // 1. Check if an occurrence for this rule and cycleKey is already LOGGED
     const existingLogged = await RecurringOccurrence.findOne({
@@ -449,7 +683,13 @@ export const executeRecurringRule = async (
     }
 
     // 6. Advance the nextExecutionDate and optionally update rule defaults for future occurrences
-    const nextDate = computeNextDueDate(rule.nextExecutionDate, rule.frequency);
+    const nextDate = computeNextRecurringDate(
+      rule.nextExecutionDate,
+      rule.frequency,
+      rule.customIntervalValue,
+      rule.customIntervalUnit,
+      'Asia/Kolkata'
+    );
     rule.lastExecutedAt = new Date();
     rule.nextExecutionDate = nextDate;
     if (updateFutureAmount && typeof futureAmount === 'number' && futureAmount > 0) {
@@ -464,23 +704,37 @@ export const executeRecurringRule = async (
       rule.creditCardId = effectiveCreditCardId;
     }
 
+    const reachedEndDate = Boolean(rule.endDate && nextDate.getTime() > new Date(rule.endDate).getTime());
+    if (reachedEndDate) {
+      rule.status = 'completed';
+      rule.isActive = false;
+    }
+
     await rule.save();
 
-    // 7. Ensure next occurrence exists in DUE status
-    const nextCycleKey = getCycleKey(nextDate, 'Asia/Kolkata');
-    await RecurringOccurrence.findOneAndUpdate(
-      { recurringRuleId: rule._id, occurrenceKey: nextCycleKey },
-      {
-        $setOnInsert: {
-          userId,
-          recurringRuleId: rule._id,
-          occurrenceKey: nextCycleKey,
-          scheduledDate: nextDate,
-          status: 'DUE',
+    // 7. Ensure next occurrence exists in DUE status (unless schedule has ended)
+    if (!reachedEndDate) {
+      const nextCycleKey = getRecurringOccurrenceKey(
+        nextDate,
+        rule.frequency,
+        rule.customIntervalUnit,
+        'Asia/Kolkata'
+      );
+      await RecurringOccurrence.findOneAndUpdate(
+        { recurringRuleId: rule._id, occurrenceKey: nextCycleKey },
+        {
+          $setOnInsert: {
+            userId,
+            recurringRuleId: rule._id,
+            occurrenceKey: nextCycleKey,
+            scheduledDate: nextDate,
+            status: 'DUE',
+            originalAmount: rule.amount,
+          },
         },
-      },
-      { upsert: true }
-    );
+        { upsert: true }
+      );
+    }
 
     res.status(200).json({
       success: true,
@@ -514,7 +768,14 @@ export const skipRecurringOccurrence = async (
     }
 
     const { occurrenceKey } = req.body || {};
-    const cycleKey = occurrenceKey || getCycleKey(rule.nextExecutionDate, 'Asia/Kolkata');
+    const cycleKey =
+      occurrenceKey ||
+      getRecurringOccurrenceKey(
+        rule.nextExecutionDate,
+        rule.frequency,
+        rule.customIntervalUnit,
+        'Asia/Kolkata'
+      );
 
     // Check if an occurrence for this rule and cycleKey is already LOGGED
     const existingLogged = await RecurringOccurrence.findOne({
@@ -548,28 +809,51 @@ export const skipRecurringOccurrence = async (
     );
 
     // Advance rule.nextExecutionDate to next cycle if the cycleKey matches rule's current nextExecutionDate
-    const currentRuleCycleKey = getCycleKey(rule.nextExecutionDate, 'Asia/Kolkata');
+    const currentRuleCycleKey = getRecurringOccurrenceKey(
+      rule.nextExecutionDate,
+      rule.frequency,
+      rule.customIntervalUnit,
+      'Asia/Kolkata'
+    );
     if (cycleKey === currentRuleCycleKey) {
-      const nextDate = computeNextDueDate(rule.nextExecutionDate, rule.frequency);
+      const nextDate = computeNextRecurringDate(
+        rule.nextExecutionDate,
+        rule.frequency,
+        rule.customIntervalValue,
+        rule.customIntervalUnit,
+        'Asia/Kolkata'
+      );
       rule.nextExecutionDate = nextDate;
+      const reachedEndDate = Boolean(rule.endDate && nextDate.getTime() > new Date(rule.endDate).getTime());
+      if (reachedEndDate) {
+        rule.status = 'completed';
+        rule.isActive = false;
+      }
       await rule.save();
 
-      // Ensure next cycle occurrence exists as DUE
-      const nextCycleKey = getCycleKey(nextDate, 'Asia/Kolkata');
-      await RecurringOccurrence.findOneAndUpdate(
-        { recurringRuleId: rule._id, occurrenceKey: nextCycleKey },
-        {
-          $setOnInsert: {
-            userId,
-            recurringRuleId: rule._id,
-            occurrenceKey: nextCycleKey,
-            scheduledDate: nextDate,
-            status: 'DUE',
-            originalAmount: rule.amount,
+      // Ensure next cycle occurrence exists as DUE (unless past endDate)
+      if (!reachedEndDate) {
+        const nextCycleKey = getRecurringOccurrenceKey(
+          nextDate,
+          rule.frequency,
+          rule.customIntervalUnit,
+          'Asia/Kolkata'
+        );
+        await RecurringOccurrence.findOneAndUpdate(
+          { recurringRuleId: rule._id, occurrenceKey: nextCycleKey },
+          {
+            $setOnInsert: {
+              userId,
+              recurringRuleId: rule._id,
+              occurrenceKey: nextCycleKey,
+              scheduledDate: nextDate,
+              status: 'DUE',
+              originalAmount: rule.amount,
+            },
           },
-        },
-        { upsert: true }
-      );
+          { upsert: true }
+        );
+      }
     }
 
     res.status(200).json({

@@ -13,6 +13,8 @@ import {
   TransactionType,
   TransactionStatus,
   RefundClassification,
+  isGPaySplitCloseCategory,
+  isRefundCategoryName,
   PaymentMethod,
   toCents,
   fromCents,
@@ -49,6 +51,10 @@ import { InvestmentContribution } from '../models/InvestmentContribution';
 import { Investment } from '../models/Investment';
 import { LendingBorrowing } from '../models/LendingBorrowing';
 import { LendingBorrowingType } from '@finora/shared';
+
+function escapeRegex(value: string): string {
+  return value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+}
 
 export const listTransactions = async (req: Request, res: Response): Promise<void> => {
   const userId = req.user!._id;
@@ -606,23 +612,26 @@ export const createTransaction = async (req: Request, res: Response): Promise<vo
   if (
     refundClassification === RefundClassification.LINKED_REFUND ||
     refundClassification === RefundClassification.PURCHASE_CASHBACK ||
+    refundClassification === RefundClassification.GPAY_SPLIT_CLOSE ||
     originalExpenseId
   ) {
     if (!originalExpenseId) {
       sendError(
         res,
-        'Original expense must be selected for linked refunds or purchase cashback',
+        'Original expense must be selected for linked refunds, purchase cashback, or GPay Split Close offsets',
         400,
         'ORIGINAL_EXPENSE_REQUIRED'
       );
       return;
     }
-    // Authoritative refund limit validation
+    // Authoritative refund/offset limit validation (combines refunds, cashback & split close)
     await validateRefundLimit(originalExpenseId, userId, validated.amount);
     if (!refundClassification) {
-      refundClassification = RefundClassification.LINKED_REFUND;
+      refundClassification = isGPaySplitCloseCategory(validated.category)
+        ? RefundClassification.GPAY_SPLIT_CLOSE
+        : RefundClassification.LINKED_REFUND;
     }
-  } else if (validated.category === 'Refunds received') {
+  } else if (isRefundCategoryName(validated.category) || isGPaySplitCloseCategory(validated.category)) {
     if (!refundClassification) {
       refundClassification = RefundClassification.UNLINKED_REFUND;
     }
@@ -632,7 +641,7 @@ export const createTransaction = async (req: Request, res: Response): Promise<vo
   if (!resolvedCategoryId && validated.category) {
     const catDoc = await Category.findOne({
       userId,
-      name: { $regex: new RegExp(`^${validated.category.trim()}$`, 'i') },
+      name: { $regex: new RegExp(`^${escapeRegex(validated.category.trim())}$`, 'i') },
     });
     if (catDoc) {
       resolvedCategoryId = catDoc._id;
@@ -757,9 +766,12 @@ export const updateTransaction = async (req: Request, res: Response): Promise<vo
     transaction.accountId = account._id;
     transaction.creditCardId = undefined;
   } else {
-    // Cash
-    if (validated.accountId !== undefined) {
-      transaction.accountId = validated.accountId ? (validated.accountId as unknown as typeof transaction.accountId) : undefined;
+    // Cash: clear bank account unless explicitly supplied
+    if (validated.accountId) {
+      const cashBank = await BankAccount.findOne({ _id: validated.accountId, userId, isArchived: false });
+      transaction.accountId = cashBank ? cashBank._id : undefined;
+    } else if (previousPaymentMethod !== PaymentMethod.CASH || validated.accountId !== undefined) {
+      transaction.accountId = undefined;
     }
     transaction.creditCardId = undefined;
   }
@@ -775,7 +787,7 @@ export const updateTransaction = async (req: Request, res: Response): Promise<vo
     } else {
       const catDoc = await Category.findOne({
         userId,
-        name: { $regex: new RegExp(`^${validated.category.trim()}$`, 'i') },
+        name: { $regex: new RegExp(`^${escapeRegex(validated.category.trim())}$`, 'i') },
       });
       if (catDoc) {
         transaction.categoryId = catDoc._id;
@@ -818,21 +830,26 @@ export const updateTransaction = async (req: Request, res: Response): Promise<vo
   if (
     newClassification === RefundClassification.LINKED_REFUND ||
     newClassification === RefundClassification.PURCHASE_CASHBACK ||
+    newClassification === RefundClassification.GPAY_SPLIT_CLOSE ||
     newOriginalExpenseId
   ) {
     if (!newOriginalExpenseId) {
       sendError(
         res,
-        'Original expense must be selected for linked refunds or purchase cashback',
+        'Original expense must be selected for linked refunds, purchase cashback, or GPay Split Close offsets',
         400,
         'ORIGINAL_EXPENSE_REQUIRED'
       );
       return;
     }
-    // Validate refund limit excluding this transaction's existing amount
+    // Validate refund/offset limit excluding this transaction's existing amount
     await validateRefundLimit(newOriginalExpenseId, userId, newAmount, transaction._id);
     transaction.originalExpenseId = newOriginalExpenseId;
-    transaction.refundClassification = newClassification || RefundClassification.LINKED_REFUND;
+    transaction.refundClassification =
+      newClassification ||
+      (isGPaySplitCloseCategory(transaction.category)
+        ? RefundClassification.GPAY_SPLIT_CLOSE
+        : RefundClassification.LINKED_REFUND);
   } else if (
     validated.originalExpenseId === null ||
     (validated.originalExpenseId === undefined && validated.refundClassification === RefundClassification.UNLINKED_REFUND)
@@ -1104,7 +1121,11 @@ export const linkRefund = async (req: Request, res: Response): Promise<void> => 
   await validateRefundLimit(originalExpenseId, userId, tx.amount, tx._id);
 
   tx.originalExpenseId = new mongoose.Types.ObjectId(originalExpenseId);
-  tx.refundClassification = refundClassification || RefundClassification.LINKED_REFUND;
+  tx.refundClassification =
+    refundClassification ||
+    (isGPaySplitCloseCategory(tx.category)
+      ? RefundClassification.GPAY_SPLIT_CLOSE
+      : RefundClassification.LINKED_REFUND);
   if (tx.importBatchId) tx.importEditedAfterImport = true;
   await tx.save();
 

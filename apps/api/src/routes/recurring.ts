@@ -20,6 +20,7 @@ recurringRouter.get('/', getRecurringRules);
 recurringRouter.post('/', createRecurringRule);
 recurringRouter.get('/:id', getRecurringRuleById);
 recurringRouter.put('/:id', updateRecurringRule);
+recurringRouter.patch('/:id', updateRecurringRule);
 recurringRouter.delete('/:id', deleteRecurringRule);
 recurringRouter.post('/:id/execute', executeRecurringRule);
 recurringRouter.post('/:id/skip', skipRecurringOccurrence);

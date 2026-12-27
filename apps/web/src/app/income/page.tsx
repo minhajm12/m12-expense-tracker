@@ -24,6 +24,7 @@ import {
   Briefcase,
   Minus,
   Upload,
+  Pencil,
 } from 'lucide-react';
 import { formatCurrency, MonthlyIncomeReportData } from '@finora/shared';
 import { authFetch, getApiUrl } from '@/lib/api-client';
@@ -41,8 +42,9 @@ import {
   PieChart,
   Pie,
 } from 'recharts';
-import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription } from '@/components/ui/dialog';
+import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription, DialogFooter } from '@/components/ui/dialog';
 import { FlowAnalyticsSection } from '@/components/analytics/flow-analytics-section';
+import { EditTransactionDialog } from '@/components/transactions/edit-transaction-modal';
 import dynamic from 'next/dynamic';
 
 const ImportDataWizard = dynamic(
@@ -100,6 +102,8 @@ export default function IncomePage() {
   const [loading, setLoading] = useState<boolean>(!cachedInc);
   const [selectedCategory, setSelectedCategory] = useState<string | null>(null);
   const [viewingTransaction, setViewingTransaction] = useState<IncomeTxItem | null>(null);
+  const [editingTxId, setEditingTxId] = useState<string | null>(null);
+  const [editingTxInitial, setEditingTxInitial] = useState<Partial<IncomeTxItem> | null>(null);
 
   // Active Income Categories configuration modal state
   const [showCategoriesModal, setShowCategoriesModal] = useState<boolean>(false);
@@ -191,9 +195,10 @@ export default function IncomePage() {
   };
 
   const handleToggleCategory = (catName: string) => {
-    if (catName.trim().toLowerCase() === 'refunds received') {
+    const lower = catName.trim().toLowerCase();
+    if (lower === 'refunds received' || lower === 'gpay split close') {
       toast.info(
-        'Refunds received are classified as expense offsets and cannot be counted as personal monthly income.'
+        `"${catName}" is classified as an expense offset/recovery and cannot be counted as personal monthly income.`
       );
       return;
     }
@@ -828,13 +833,30 @@ export default function IncomePage() {
                     </div>
                   </div>
 
-                  <div className="text-right shrink-0">
-                    <span className="font-mono font-bold text-[#05A100] dark:text-[#05A100] block text-sm">
-                      +{formatCurrency(tx.amount)}
-                    </span>
-                    <span className="text-[10px] text-muted-foreground uppercase">
-                      {tx.paymentMethod?.replace('_', ' ')}
-                    </span>
+                  <div className="flex items-center gap-2 shrink-0">
+                    <div className="text-right">
+                      <span className="font-mono font-bold text-[#05A100] dark:text-[#05A100] block text-sm">
+                        +{formatCurrency(tx.amount)}
+                      </span>
+                      <span className="text-[10px] text-muted-foreground uppercase">
+                        {tx.paymentMethod?.replace('_', ' ')}
+                      </span>
+                    </div>
+                    <Button
+                      type="button"
+                      variant="ghost"
+                      size="icon"
+                      className="h-7 w-7 text-muted-foreground hover:text-purple-400"
+                      title="Edit Transaction"
+                      aria-label={`Edit ${tx.title}`}
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        setEditingTxId(tx.id);
+                        setEditingTxInitial(tx);
+                      }}
+                    >
+                      <Pencil className="h-3.5 w-3.5" />
+                    </Button>
                   </div>
                 </div>
               ))}
@@ -870,8 +892,10 @@ export default function IncomePage() {
             ) : (
               <div className="space-y-2 max-h-64 overflow-y-auto pr-1">
                 {availableCategories.map((cat) => {
-                  const isRefundCat = cat.name.trim().toLowerCase() === 'refunds received';
-                  const isChecked = !isRefundCat && selectedCategories.has(cat.name.trim().toLowerCase());
+                  const lowerCat = cat.name.trim().toLowerCase();
+                  const isRefundCat =
+                    lowerCat === 'refunds received' || lowerCat === 'gpay split close';
+                  const isChecked = !isRefundCat && selectedCategories.has(lowerCat);
                   return (
                     <div
                       key={cat.name}
@@ -925,7 +949,7 @@ export default function IncomePage() {
               <p>
                 <strong>Monthly Income</strong> sums income from the selected active categories.
                 <br />
-                <strong>Refunds received</strong> are classified as expense recoveries and are automatically excluded from monthly personal income.
+                <strong>Refunds received & GPay Split Close</strong> are classified as expense recoveries/offsets and are automatically excluded from monthly personal income.
                 <br />
                 <strong>Total Incoming</strong> continues to reflect all valid incoming cash flow.
               </p>
@@ -1039,10 +1063,50 @@ export default function IncomePage() {
                   <span className="font-medium text-foreground">{viewingTransaction.notes}</span>
                 </div>
               )}
+
+              <DialogFooter className="pt-3 border-t border-border/60 gap-2">
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="sm"
+                  onClick={() => setViewingTransaction(null)}
+                >
+                  Close
+                </Button>
+                <Button
+                  type="button"
+                  size="sm"
+                  className="gap-1.5"
+                  onClick={() => {
+                    const tx = viewingTransaction;
+                    setViewingTransaction(null);
+                    setEditingTxId(tx.id);
+                    setEditingTxInitial(tx);
+                  }}
+                >
+                  <Pencil className="h-3.5 w-3.5" />
+                  Edit Transaction
+                </Button>
+              </DialogFooter>
             </div>
           )}
         </DialogContent>
       </Dialog>
+
+      <EditTransactionDialog
+        open={Boolean(editingTxId)}
+        onOpenChange={(open) => {
+          if (!open) {
+            setEditingTxId(null);
+            setEditingTxInitial(null);
+          }
+        }}
+        transactionId={editingTxId}
+        initialTransaction={editingTxInitial as any}
+        onSuccess={() => {
+          fetchIncomeReport(true);
+        }}
+      />
 
       <ImportDataWizard
         open={showImportWizard}

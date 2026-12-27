@@ -9,6 +9,16 @@ healthRouter.get('/health', (req: Request, res: Response) => {
   res.status(200).json({ status: 'ok', timestamp: new Date().toISOString() });
 });
 
+healthRouter.get('/health/ready', (_req: Request, res: Response) => {
+  const dbStatus = getConnectionState();
+  const isHealthy = dbStatus === DatabaseStatus.CONNECTED;
+  res.status(isHealthy ? 200 : 503).json({
+    ok: isHealthy,
+    status: isHealthy ? 'healthy' : 'degraded',
+    timestamp: new Date().toISOString(),
+  });
+});
+
 healthRouter.get('/api/health', (req: Request, res: Response) => {
   const dbStatus = getConnectionState();
   const memoryUsage = process.memoryUsage();
